@@ -168,6 +168,8 @@ def inject_version(env):
     inject_download_endpoints(env)
     project_dir = env['PROJECT_DIR']
     pioenv = env['PIOENV']
+    if pioenv == 'pokemon-x3':
+        pioenv = 'default'  # Same hardware version scheme. BuildInfo supplies the product name.
     # Keep build provenance separate from CROSSINK_VERSION: production versions
     # intentionally omit the source revision, while diagnostics need the base
     # commit and whether the compiled tree had tracked modifications.

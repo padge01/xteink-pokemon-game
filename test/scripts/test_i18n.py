@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check translation completeness and generated firmware lookups, including large blobs."""
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -12,6 +14,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import gen_i18n
+
+
+# These keys shipped in English before the community SD files caught up.
+# Product-only keys also use the documented English fallback.
+ENGLISH_ONLY = {
+    "STR_SYNC_COULD_NOT_START", "STR_SYNC_LOCAL_POSITION_UNAVAILABLE",
+    "STR_SYNC_REMOTE_POSITION_UNAVAILABLE", "STR_SYNC_SD_ERROR",
+    "STR_USB_DRIVE_DISCONNECT", "STR_USB_DRIVE_DISCONNECT_WARNING",
+    "STR_POKEMON", "STR_POKEMON_ART_CHECK_SUBTITLE", "STR_POKEMON_ART_MISSING",
+    "STR_POKEMON_BULBASAUR", "STR_POKEMON_CHARMANDER", "STR_POKEMON_SQUIRTLE",
+    "STR_POKEMON_PIKACHU", "STR_POKEMON_POKEDEX",
+}
 
 
 class I18nTest(unittest.TestCase):
@@ -33,6 +47,8 @@ class I18nTest(unittest.TestCase):
                 if not key.startswith("STR_"):
                     continue
                 with self.subTest(language=file.stem, key=key):
+                    if key in ENGLISH_ONLY and key not in data:
+                        continue  # The generated lookup is checked in test_all_firmware_strings.
                     self.assertIn(key, data)
                     self.assertTrue(data[key].strip())
                     if specifier.findall(source):
@@ -86,8 +102,32 @@ class I18nTest(unittest.TestCase):
 
     def test_all_firmware_strings(self):
         languages, names, keys, translations, inherited = gen_i18n.load_translations(str(ROOT / "lib/I18n/translations"))
-        self.assertFalse(any(inherited))
+        self.assertFalse(inherited[0])
+        for index, missing in enumerate(inherited):
+            self.assertFalse(missing - ENGLISH_ONLY, (languages[index], missing - ENGLISH_ONLY))
+            for key in missing:
+                self.assertEqual(translations[key][index], translations[key][0])
         self.check_runtime(languages, names, keys, translations)
+
+    def test_stock_output_excludes_product_keys_and_glyphs(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            english = root / "english.yaml"
+            source = root / "menu.cpp"
+
+            def generate(enabled):
+                gen_i18n.main(tmp, tmp, [tmp], strip_unused=True, include_pokemon=enabled)
+                return {name: (root / name).read_bytes() for name in
+                        ("I18nKeys.h", "I18nStrings.h", "I18nStrings.cpp")}
+
+            stock = '_language_code: "EN"\nSTR_BACK: "Back"\n'
+            english.write_text(stock)
+            source.write_text("tr(STR_BACK)")
+            baseline = generate(False)
+            english.write_text(stock + 'STR_POKEMON: "Pokémon"\n')
+            source.write_text("tr(STR_BACK); tr(STR_POKEMON)")
+            self.assertEqual(generate(False), baseline)
+            self.assertIn(b"STR_POKEMON", generate(True)["I18nKeys.h"])
 
     def test_large_blobs_and_english_fallback(self):
         # Both English and localized offsets cross the old 15-bit boundary.

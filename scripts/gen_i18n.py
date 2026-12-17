@@ -863,6 +863,7 @@ def main(
     strip_unused: bool = False,
     verbose: bool = False,
     builtin_langs: Optional[str] = "en",
+    include_pokemon: bool = True,
 ) -> None:
     # Default paths (relative to project root)
     default_translations_dir = "lib/I18n/translations"
@@ -920,6 +921,18 @@ def main(
             print()
             sys.exit(1)
 
+        # The scanner sees guarded calls too. Keep product keys out of the
+        # stock language-cache fingerprints, string table and glyph sets.
+        source_bytes = (Path(translations_dir) / "english.yaml").read_bytes()
+        if not include_pokemon:
+            source_bytes = b"".join(line for line in source_bytes.splitlines(keepends=True)
+                                    if not line.startswith(b"STR_POKEMON"))
+            product_keys = {key for key in string_keys if key.startswith("STR_POKEMON")}
+            string_keys = [key for key in string_keys if key not in product_keys]
+            translations = {key: translations[key] for key in string_keys}
+            unused_set -= product_keys
+            inherited_sets = [keys - product_keys for keys in inherited_sets]
+
         # Compute per-language data blob sizes (after dedup).
         # Non-English languages omit strings identical to English.
         data_sizes = []
@@ -953,10 +966,8 @@ def main(
                 print(f"    - {key}")
             print()
 
-        source_bytes = (Path(translations_dir) / "english.yaml").read_bytes()
+        source_keys = [key for key in string_keys if key.startswith("STR_")]
         source_sha256 = hashlib.sha256(source_bytes).hexdigest()
-        source_keys = [key for key in parse_yaml_file(str(Path(translations_dir) / "english.yaml"))
-                       if key.startswith("STR_")]
         keyset_sha256 = hashlib.sha256(("\n".join(source_keys) + "\n").encode("utf-8")).hexdigest()
 
         if unused_set and strip_unused:
@@ -1065,6 +1076,7 @@ else:
         Import("env")
         main(
             strip_unused=True,
+            include_pokemon="-DCROSSINK_ENABLE_POKEMON=1" in env.GetProjectOption("build_flags", []),
             builtin_langs=env.GetProjectOption("custom_i18n_builtin_langs", "en"),
         )
         keys_path = Path("lib/I18n/I18nKeys.h")

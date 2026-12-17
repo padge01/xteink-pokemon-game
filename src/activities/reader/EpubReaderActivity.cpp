@@ -1,5 +1,9 @@
 #include "EpubReaderActivity.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include <Arduino.h>
 #include <BidiUtils.h>
 #include <BookKey.h>
@@ -1544,7 +1548,7 @@ BookReaderSettingsData loadBookReaderSettingsFile(const std::string& cachePath,
                                : version == PRE_PUBLISHER_FONTS_READER_SETTINGS_FILE_VERSION   ? (1U << 21) - 1
                                : version == PRE_TEXT_DARKNESS_READER_SETTINGS_FILE_VERSION     ? (1U << 22) - 1
                                : version == PRE_TWO_TONE_AA_READER_SETTINGS_FILE_VERSION       ? (1U << 23) - 1
-                               : version == PRE_RULED_LINES_READER_SETTINGS_FILE_VERSION ? (1U << 24) - 1
+                               : version == PRE_RULED_LINES_READER_SETTINGS_FILE_VERSION       ? (1U << 24) - 1
                                                                                          : ALL_READER_SETTING_OVERRIDES;
     ok = readU32(file, overrideMask) && (overrideMask & ~validMask) == 0;
     if (version == PRE_IMAGE_GRAYSCALE_READER_SETTINGS_FILE_VERSION) {
@@ -2852,6 +2856,9 @@ void EpubReaderActivity::onEnter() {
   // the first paint. Flush it when idle or at reader exit, even on C3.
   recentBookUpdatePending = !skipRecentBookUpdateOnEntry;
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderEnter(epub->getPath().c_str());
+#endif
   // Trigger first update
   requestUpdate();
 }
@@ -2913,6 +2920,9 @@ void EpubReaderActivity::onExit() {
     sleepSyncBook->path = epub->getPath();
     sleepSyncBook->progressSafe = progressSaved;
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderExit();
+#endif
   pluginEvents.exit(getCurrentBookPath(), getScreenshotInfo().progressPercent);
 
   // Reset orientation back to portrait for the rest of the UI
@@ -3765,6 +3775,9 @@ void EpubReaderActivity::loop() {
     if (lock.ownsLock()) flushFirstOpenRecents();
   }
   if (mappedInput.hasPendingActivity() || RenderLock::peek()) statsSaveDelay.defer(millis());
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderPoll();
+#endif
   pluginEvents.pollWhenIdle(getCurrentBookPath());
   flushPendingSyncMark();
   if (keptOffer && !keptOfferShown && offerKeptPosition()) return;
@@ -7068,6 +7081,9 @@ void EpubReaderActivity::pageTurn(RenderLock& lock, bool isForwardTurn, const ch
       section.reset();
     }
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderPageTurn(isForwardTurn);
+#endif
 #if CROSSINK_SCALABLE_FONTS
   idleTtfLookahead.noteTurn(isForwardTurn, currentSpineIndex, section ? section->currentPage : -1);
 #endif
@@ -10194,6 +10210,9 @@ std::optional<StrId> EpubReaderActivity::checkpointBeforeRestart() {
   if (section) section->releaseBuildFile();
   if (nextChapterBuild) nextChapterBuild->releaseBuildFile();
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderFlush();
+#endif
   std::optional<StrId> error;
   if (!checkpointReadingStatsBeforeRestart()) error = StrId::STR_SAVE_READING_STATS_FAILED;
   if (!saveReadingProgress()) {

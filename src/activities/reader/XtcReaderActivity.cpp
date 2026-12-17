@@ -7,6 +7,10 @@
 
 #include "XtcReaderActivity.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalPowerManager.h>
@@ -156,6 +160,9 @@ void XtcReaderActivity::onEnter() {
   SleepCoverAssets::prepareXtc(*xtc);
 
   showOpeningFeedback();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderEnter(xtc->getPath().c_str());
+#endif
   // Trigger first update
   requestUpdate();
 }
@@ -169,6 +176,9 @@ void XtcReaderActivity::onExit() {
   if (!flushQueuedProgress()) {
     LOG_ERR("XTR", "Failed to flush debounced reader progress on exit");
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderExit();
+#endif
   pluginEvents.exit(getCurrentBookPath(), getScreenshotInfo().progressPercent);
 
   APP_STATE.readerActivityLoadCount = 0;
@@ -223,6 +233,9 @@ void XtcReaderActivity::openReaderMenu() {
 
 void XtcReaderActivity::loop() {
   if (mappedInput.hasPendingActivity() || RenderLock::peek()) statsSaveDelay.defer(millis());
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderPoll();
+#endif
   pluginEvents.pollWhenIdle(getCurrentBookPath());
   if (!xtc) {
     return;
@@ -521,6 +534,9 @@ void XtcReaderActivity::loop() {
       }
     } else if (prevTriggered && currentPage > 0) {
       pluginEvents.noteTurn(false);
+#if defined(CROSSINK_ENABLE_POKEMON)
+      PokemonHooks::onReaderPageTurn(false);
+#endif
       recordCurrentPageReadingTime("page_back", /*deferStorage=*/true);
       if (currentPage >= static_cast<uint32_t>(skipAmount)) {
         currentPage -= skipAmount;
@@ -533,6 +549,9 @@ void XtcReaderActivity::loop() {
       const bool shouldRecordForwardRead = forwardPageReadElapsed(forwardReadSeconds, "page_forward");
       recordCurrentPageReadingTime("page_forward", /*deferStorage=*/true);
       pluginEvents.noteTurn(true);
+#if defined(CROSSINK_ENABLE_POKEMON)
+      PokemonHooks::onReaderPageTurn(true);
+#endif
       currentPage += skipAmount;
       if (currentPage >= pageCount) {
         currentPage = pageCount;  // Allow showing "End of book"
@@ -1740,6 +1759,9 @@ bool XtcReaderActivity::checkpointReadingStatsBeforeRestart() {
 bool XtcReaderActivity::saveProgressBeforeRestart() {
   // Silent network-mode restarts skip onExit(); coordinate with the render task.
   RenderLock lock(*this);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderFlush();
+#endif
   bool saved = checkpointReadingStatsBeforeRestart();
   if (!(flushQueuedProgress())) {
     LOG_ERR("READER", "Failed to save progress before restart");

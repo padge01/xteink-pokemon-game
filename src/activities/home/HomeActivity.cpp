@@ -1,5 +1,9 @@
 #include "HomeActivity.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include <Bitmap.h>
 #include <Epub.h>
 #include <FsHelpers.h>
@@ -63,6 +67,9 @@ enum class HomeMenuAction {
   ContinueReading,
   Library,
   Plugins,
+#if defined(CROSSINK_ENABLE_POKEMON)
+  Pokemon,
+#endif
   ReadingStats,
   Bookmarks,
   FileTransfer,
@@ -76,7 +83,11 @@ struct HomeMenuEntry {
 };
 
 struct HomeMenuEntries {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  static constexpr int kCapacity = 9;
+#else
   static constexpr int kCapacity = 8;
+#endif
   std::array<HomeMenuEntry, kCapacity> entries{};
   int count = 0;
 
@@ -252,6 +263,9 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
     items.push({savedItemsLabel(hasBookmarks, hasClippings), BookmarkIcon, HomeMenuAction::Bookmarks});
   }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  items.push({tr(STR_POKEMON), UIIcon::Plugins, HomeMenuAction::Pokemon});
+#endif
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
 }
@@ -280,6 +294,9 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
     items.push({tr(STR_READING_STATS), Chart, HomeMenuAction::ReadingStats});
   }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  items.push({tr(STR_POKEMON), UIIcon::Plugins, HomeMenuAction::Pokemon});
+#endif
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   return items;
 }
@@ -514,6 +531,9 @@ int HomeActivity::getMenuItemCount() const {
   if (coverGridUi) return static_cast<int>(recentBooks.size()) + (4 + hasPlugins);
   const auto& metrics = UITheme::getInstance().getMetrics();
   int count = 4;  // File Browser, Library, File transfer, Settings
+#if defined(CROSSINK_ENABLE_POKEMON)
+  ++count;
+#endif
   if (!metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
     count += getVisibleRecentBookCount();
   } else if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
@@ -1600,6 +1620,11 @@ void HomeActivity::loop() {
           case HomeMenuAction::Plugins:
             onPluginsOpen();
             break;
+#if defined(CROSSINK_ENABLE_POKEMON)
+          case HomeMenuAction::Pokemon:
+            onPokemonOpen();
+            break;
+#endif
           case HomeMenuAction::ReadingStats:
             onReadingStatsOpen();
             break;
@@ -1844,6 +1869,11 @@ void HomeActivity::loop() {
       case HomeMenuAction::Plugins:
         onPluginsOpen();
         break;
+#if defined(CROSSINK_ENABLE_POKEMON)
+      case HomeMenuAction::Pokemon:
+        onPokemonOpen();
+        break;
+#endif
       case HomeMenuAction::ReadingStats:
         onReadingStatsOpen();
         break;
@@ -2449,6 +2479,13 @@ void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
 void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
+
+#if defined(CROSSINK_ENABLE_POKEMON)
+void HomeActivity::onPokemonOpen() {
+  auto activity = PokemonHooks::createPokemonActivity(renderer, mappedInput);
+  if (activity) startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+}
+#endif
 
 void HomeActivity::onReadingStatsOpen() {
   if (!SETTINGS.shouldTrackReadingStats()) return;

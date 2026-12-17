@@ -1,5 +1,9 @@
 #include "TxtReaderActivity.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include <BidiUtils.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -169,6 +173,9 @@ void TxtReaderActivity::onEnter() {
   }
 
   showOpeningFeedback();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderEnter(txt->getPath().c_str());
+#endif
   // Trigger first update
   requestUpdate();
 }
@@ -186,6 +193,9 @@ void TxtReaderActivity::onExit() {
   if (!flushQueuedProgress()) {
     LOG_ERR("TRS", "Failed to flush debounced reader progress on exit");
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderExit();
+#endif
   pluginEvents.exit(getCurrentBookPath(), getScreenshotInfo().progressPercent);
 
   // Reset orientation back to portrait for the rest of the UI
@@ -205,6 +215,9 @@ bool TxtReaderActivity::handleFrontlightPanelResult(const FrontlightPanelResult&
 }
 
 void TxtReaderActivity::loop() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderPoll();
+#endif
   pluginEvents.pollWhenIdle(getCurrentBookPath());
   if (quickActionsPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 #if CROSSINK_APP_CAP_TOUCH
@@ -350,9 +363,15 @@ void TxtReaderActivity::requestPageTurn(const bool previous, const bool next) {
     if (previous && currentPage > 0) {
       --currentPage;
       pluginEvents.noteTurn(false);
+#if defined(CROSSINK_ENABLE_POKEMON)
+      PokemonHooks::onReaderPageTurn(false);
+#endif
     } else if (next && currentPage < totalPages - 1) {
       ++currentPage;
       pluginEvents.noteTurn(true);
+#if defined(CROSSINK_ENABLE_POKEMON)
+      PokemonHooks::onReaderPageTurn(true);
+#endif
     } else {
       return;
     }
@@ -1389,6 +1408,9 @@ ScreenshotInfo TxtReaderActivity::getScreenshotInfo() const {
 void TxtReaderActivity::saveProgressBeforeRestart() {
   // Silent network-mode restarts skip onExit(); coordinate with the render task.
   RenderLock lock(*this);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onReaderFlush();
+#endif
   if (!(flushQueuedProgress())) {
     LOG_ERR("READER", "Failed to save progress before restart");
   }

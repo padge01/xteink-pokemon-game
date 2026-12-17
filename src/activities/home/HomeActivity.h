@@ -114,6 +114,9 @@ class HomeActivity final : public Activity {
   static void onSettingsOpen();
   static void onFileTransferOpen();
   static void onPluginsOpen();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  void onPokemonOpen();
+#endif
   void onReadingStatsOpen();
   void onSavedItemsOpen();
 

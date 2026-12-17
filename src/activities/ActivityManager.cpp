@@ -1,5 +1,9 @@
 #include "ActivityManager.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include "activities/plugins/PluginCatalogActivity.h"
 
 #if CROSSINK_SCALABLE_FONTS
@@ -1204,6 +1208,9 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
 #endif
   // Hold the visible page steady from the first sleep indication through reader saves.
   std::optional<RenderLock> lock(std::in_place);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::onBeforeSleep();
+#endif
   const bool readerPage = canSnapshotForSleepOverlay();
   const bool allowTimeoutQuickResume = request.allowsTimeoutQuickResume();
   const bool quickResume = SETTINGS.usesQuickResumeSleep(allowTimeoutQuickResume);
