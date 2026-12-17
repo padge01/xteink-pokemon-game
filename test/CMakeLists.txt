@@ -217,6 +217,8 @@ add_test(NAME DisplaySdkCompatibilityRegression
 add_subdirectory(reading_session_journal)
 add_subdirectory(reading_session_checkpoint)
 add_subdirectory(protected_paths)
+add_subdirectory(pokemon_art_path)
+add_subdirectory(pokemon_art_pack)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_http_policy)

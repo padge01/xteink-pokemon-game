@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- On Pokémon builds, open Pokémon from Home to check the starter sprites and switch to a Pokédex card. Missing artwork shows SD card setup instructions.
+
 ## [v2.1.0] - 2026-12-14
 
 ### Added

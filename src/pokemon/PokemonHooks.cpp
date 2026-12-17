@@ -2,6 +2,9 @@
 #include "PokemonHooks.h"
 
 #include <Logging.h>
+#include <Memory.h>
+
+#include "activities/pokemon/PokemonArtCheckActivity.h"
 
 namespace PokemonHooks {
 void onReaderEnter(const char* path) { LOG_DBG("PKMN", "Reader entered: %s", path); }
@@ -12,9 +15,10 @@ void onReaderPageTurn(bool forward) { LOG_DBG("PKMN", "Page turn: %s", forward ?
 void onReaderFlush() { LOG_DBG("PKMN", "Reader flush"); }
 void onBeforeSleep() { LOG_DBG("PKMN", "Preparing for sleep"); }
 
-std::unique_ptr<Activity> createPokemonActivity(GfxRenderer&, MappedInputManager&) {
-  LOG_DBG("PKMN", "Home entry selected");
-  return nullptr;
+std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input) {
+  auto activity = makeUniqueNoThrow<PokemonArtCheckActivity>(renderer, input);
+  if (!activity) LOG_ERR("PKMN", "Cannot allocate art check (%zu bytes)", sizeof(PokemonArtCheckActivity));
+  return activity;
 }
 }  // namespace PokemonHooks
 #endif
