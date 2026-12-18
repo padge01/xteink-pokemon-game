@@ -2,20 +2,67 @@
 #include "PokemonHubActivity.h"
 
 #include <I18n.h>
+#include <Memory.h>
 #include <PokemonGame.h>
 
-#include <cctype>
 #include <cstring>
 
-#include "PokemonOpening.h"
+#include "PokemonBagActivity.h"
+#include "PokemonBattleActivity.h"
+#include "PokemonBoxActivity.h"
+#include "PokemonGymsActivity.h"
+#include "PokemonMapActivity.h"
+#include "PokemonPartyActivity.h"
 
 using namespace pokemon;
-namespace {
-void upper(char* dest, size_t size, const char* name) {
-  snprintf(dest, size, "%s", name);
-  for (; *dest; ++dest) *dest = toupper(static_cast<unsigned char>(*dest));
+
+void PokemonHubActivity::openSelection() {
+  const int index = selection - specials();
+  if (index == 2) {
+    nextCard(1);
+    return;
+  }
+  // Only the visible child needs storage. It must survive render callbacks.
+  std::unique_ptr<Activity> child;
+  switch (index) {
+    case 0:
+      child = makeUniqueNoThrow<PokemonMapActivity>(renderer, mappedInput, ui, *state);
+      break;
+    case 1:
+      child = makeUniqueNoThrow<PokemonPartyActivity>(renderer, mappedInput, ui, *state);
+      break;
+    case 3:
+      child = makeUniqueNoThrow<PokemonBagActivity>(renderer, mappedInput, ui, *state);
+      break;
+    case 4:
+      child = makeUniqueNoThrow<PokemonGymsActivity>(renderer, mappedInput, ui, *state);
+      break;
+    case 5:
+      child = makeUniqueNoThrow<PokemonBoxActivity>(renderer, mappedInput, ui, *state);
+      break;
+    default: {
+      BattleKind kind = state->savedBattle.kind != BattleKind::None ? BattleKind::None
+                        : !selection && state->wildCount            ? BattleKind::Wild
+                                                                    : BattleKind::Road;
+      if (kind != BattleKind::None && state->gauntletRound) {
+        message = tr(STR_POKEMON_LEAGUE_FIRST);
+        return;
+      }
+      child = makeUniqueNoThrow<PokemonBattleActivity>(renderer, mappedInput, ui, *state, kind);
+    }
+  }
+  if (!child) {
+    LOG_ERR("PKMN", "Cannot allocate activity for entry %d", index);
+    message = tr(STR_POKEMON_MEMORY);
+    return;
+  }
+  startActivityForResult(std::move(child), [this, index](const ActivityResult&) {
+    RenderLock lock(*this);
+    selection = index < 0 ? 0 : specials() + index;
+    if (!pokemonService().flush()) saveError();
+  });
 }
-}  // namespace
+
 void PokemonHubActivity::saveError() {
   retrySave = true;
   message = tr(STR_POKEMON_SAVE_ERROR);
@@ -91,10 +138,7 @@ void PokemonHubActivity::loop() {
     finish();
     return;
   } else if (confirm) {
-    if (selection == specials() + 2)
-      nextCard(1);
-    else
-      message = tr(STR_POKEMON_SOON);
+    openSelection();
   } else {
     const int n = 6 + specials();
     selection = (selection + delta + n) % n;
@@ -143,7 +187,15 @@ void PokemonHubActivity::journey() {
   snprintf(line, sizeof(line), tr(STR_POKEMON_HP_FORMAT), lead.hp, maxHp);
   ui.text(ui.w - 32, 295, line, 2, Align::Right, 180);
   snprintf(line, sizeof(line), tr(STR_POKEMON_BAG_FORMAT), state->bag[BagItem::PokeBall], state->bag[BagItem::Potion]);
-  ui.center(360, line);
+  bool move = false, evolve = false;
+  for (int i = 0; i < state->party.count; ++i) {
+    const auto& p = state->party.members[i];
+    move |= p.pendingMoves != 0;
+    evolve |= ready(p);
+  }
+  ui.center(move || evolve ? 344 : 360, line);
+  if (move || evolve)
+    ui.center(374, move && evolve ? tr(STR_POKEMON_CHOICES) : move ? tr(STR_POKEMON_NEW_MOVE) : tr(STR_POKEMON_EVOLVE));
 }
 void PokemonHubActivity::menu() {
   const int top = ui.dialogue(320, tr(STR_POKEMON_START), false);

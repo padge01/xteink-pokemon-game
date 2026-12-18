@@ -8,6 +8,7 @@ class PokemonHubActivity final : public Activity {
   const pokemon::PokemonState* state = nullptr;
   const char* message = nullptr;
   bool retrySave = false;
+  void openSelection();
   void saveError();
   GfxRenderer::Orientation previous = GfxRenderer::Portrait;
   int selection = 0;
