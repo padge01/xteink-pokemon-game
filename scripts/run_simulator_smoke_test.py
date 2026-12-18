@@ -29,6 +29,7 @@ CRASH_PATTERNS = (
     "AddressSanitizer",
     "UndefinedBehaviorSanitizer",
 )
+C3_SIMULATORS = ("simulator", "simulator-X3", "pokemon-simulator-X3", "pokemon-simulator-X4")
 THEMES = {
     "classic": 0,
     "lyra": 1,
@@ -887,7 +888,8 @@ def parse_args() -> argparse.Namespace:
                         help="Bold-only EPUB whose regular body face initially fails to load")
     parser.add_argument("--publisher-font-recovery-book",
                         help="Same EPUB after repairing the regular body face")
-    parser.add_argument("--env", choices=("simulator", "simulator-X3", "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"), default="simulator",
+    parser.add_argument("--env", choices=(*C3_SIMULATORS, "x4-classic-simulator", "sticky-simulator", "x4-pro-simulator"),
+                        default="simulator",
                         help="PlatformIO simulator environment to build and run")
     parser.add_argument("--status-bar-lifecycle", action="store_true", help="Exercise reader settings return and reflow")
     charging = parser.add_mutually_exclusive_group()
@@ -987,7 +989,7 @@ def parse_args() -> argparse.Namespace:
         parser.error("--asset-save-failure requires a successful translation stage")
     if args.asset_downloads and args.hyphenation:
         parser.error("--asset-downloads and --hyphenation are separate smoke scenarios")
-    if args.c3_font_sizes and args.env not in ("simulator", "simulator-X3") and not (args.font_dir and args.font_family):
+    if args.c3_font_sizes and args.env not in C3_SIMULATORS and not (args.font_dir and args.font_family):
         parser.error("--bitmap-font-sizes on S3 requires --font-dir and --font-family with cpfont fixtures")
     if args.cpfont_heading_sizes and not (args.c3_font_sizes and args.font_dir and args.font_family):
         parser.error("--cpfont-heading-sizes requires --c3-font-sizes, --font-dir and --font-family")

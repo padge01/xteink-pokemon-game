@@ -5,10 +5,21 @@
 - On Pokémon builds, challenge wild Pokémon and trainers, catch Pokémon, pause and resume battles, earn badges and return for stronger rematches after the League.
 - Fly and camp on the Kanto map, change your lead, learn moves, use medicine and evolution items, and move Pokémon between your party and the PC.
 - On Pokémon builds, open Pokémon from any supported Home theme to continue a v0.1 save or choose and nickname a starter. The adventure Hub shows reading progress, lead HP, supplies and waiting encounters. Open the Pokédex to browse caught cards.
-- The optional Game Boy Pocket artwork pack adds Oak, the lab table, bitmap lettering and dialogue frames. The original 614-image pack still works. Regenerating the optional pack sharpens the back sprites in battle. The X3 build uses 6,295,505 bytes of linked flash and 77,396 bytes of static RAM. Its 6,310,224-byte image leaves 243,376 bytes for OTA growth. Stock flash and static RAM usage are unchanged.
+- The optional SD pack includes Pokémon Yellow front and back views for all 151 species, Oak, the lab table, bitmap lettering and dialogue frames. All 614 original images still work.
+- Turn on Sleep Card in the Pokémon Hub to show your lead, location, badges and Pokédex count on the sleeping reader. Quick Resume keeps your reading page.
 - Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches.
 - Added reading credit, party growth, catching and resumable battle rules for the Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
 - Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
+
+### Changed
+
+- The universal X3/X4 Pokémon build uses 6,297,415 bytes of linked flash and 77,396 bytes of static RAM. Its 6,312,144-byte image leaves 241,456 bytes in the OTA slot. Stock flash and static RAM usage are unchanged.
+
+### Fixed
+
+- After beating Blue, the League list shows PLATEAU when you need to Fly back to Indigo for a rematch.
+
+See the [X3/X4 hardware checklist](docs/pokemon/architecture.md#physical-x3-and-x4-checklist) for release testing.
 
 ## [v2.1.0] - 2026-12-14
 

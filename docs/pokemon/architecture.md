@@ -1,6 +1,6 @@
 # Pokémon v1 architecture
 
-The optional build opens the adventure from Home. See [Slice 3B](#slice-3b--gameplay-and-collection) for battles, travel and collection management and [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the opening flow and SD layout. Earlier sections record the implementation gates and measurements for each slice.
+The optional build opens the adventure from Home. See [Slice 4](#slice-4--yellow-pack-and-sleep-card) for the complete SD pack, sleep card and release checks. See [Slice 3B](#slice-3b--gameplay-and-collection) for battles, travel and collection management and [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the opening flow and SD layout. Earlier sections record the implementation gates and measurements for each slice.
 
 ## Where code belongs
 
@@ -10,7 +10,7 @@ The optional build opens the adventure from Home. See [Slice 3B](#slice-3b--game
 
 ## CrossInk boundary
 
-Guard every integration include, action, hook call and product implementation with `#if defined(CROSSINK_ENABLE_POKEMON)`. Leave the flag undefined in stock builds. Only `pokemon-x3`, `pokemon-simulator-X3` and `pokemon-simulator-X4` opt in. The product flag selects the version label. Keep Home integration to the menu and factory callback. Keep themes, sleep artwork, reader cache formats and `CrossPointSettings` independent.
+Guard every integration include, action, hook call and product implementation with `#if defined(CROSSINK_ENABLE_POKEMON)`. Leave the flag undefined in stock builds. Only `pokemon-x3`, `pokemon-simulator-X3` and `pokemon-simulator-X4` opt in. The product flag selects the version label. Keep Home integration to the menu and factory callback. Keep stock themes, stock sleep artwork, reader cache formats and `CrossPointSettings` independent.
 
 EPUB, TXT and XTC report entry, accepted page turns, polling, exit and flush before a restart that bypasses exit. A borrowed book path expires when the hook returns. The activity manager calls the sleep hook with the render lock held. Polling stays silent. Page turns never write to SD. Sleep and exit can both occur for one session.
 
@@ -389,3 +389,136 @@ a rematch. Fly, camp, resume walking and verify the position after a restart.
 Repeat with the 614-BMP pack. Check logs for SD errors and measure free heap,
 the largest block and both task stack margins during battle and save.
 No EPUB cache reset is needed.
+
+## Slice 4 · Yellow pack and sleep card
+
+### Building and installing the pack
+
+Work offline with Pillow and a copy of the original 614-image pack. Use the
+study files listed in Slice 3A. Pass the folder containing both Yellow
+sprite directories. The output folder is the one to copy to the SD root.
+
+```sh
+python3 scripts/generate_pokemon_ui_art.py --source "$LOCAL_STUDY" \
+  --yellow-dir "$YELLOW/gfx/pokemon" --output "$SD_COPY/pokemon"
+```
+
+The generator reads IDs from `scripts/data/pokemon-kanto-v2.csv`. Yellow mode
+uses `front/<slug>.png` and `back/<slug>b.png` in place of the study sprites.
+It keeps the period in `mr.mime`, maps the Nidoran symbols to `f` and `m`,
+and drops the apostrophe in `farfetchd`. The two fossil images have no
+species ID and are skipped. Missing species files fail generation.
+
+| Files under `/pokemon/` | Count | Purpose |
+| --- | ---: | --- |
+| `sprites/`, `pokedex/`, `heroes/`, `items/*-stone.bmp` | 614 | Unchanged miniatures, cards, heroes and evolution stones |
+| `ui/NNN-{3,4,5}.bmp` | 453 | Three front sizes for each of 151 species |
+| `backs/NNN.bmp` | 151 | Back views fitted to the 144-pixel arena at up to 6× |
+| `ui/{oak,pokeball,table,table-small,font,frame}.bmp` | 6 | Opening scenes, lettering and borders |
+| `items/poke-ball.bmp` | 1 | Inventory icon |
+| `manifest.json` | 1 | Original 614 image hashes and dimensions |
+
+The generator trims white margins, enlarges by an integer factor, then
+applies a 2 × 2 Bayer pattern. This keeps each dot one screen pixel wide.
+The renderer tries smaller front sizes down to 3× before the original
+hero. For example, Pidgey's 140 × 140 front exceeds its 132-pixel battle
+box, so the arena uses the 105 × 105 variant. Scanlines share the existing
+decoder. All icon, card and sprite files stay on SD.
+
+Extract `pokemon-sd-pack-v1.zip` at the card root so that `/pokemon/ui/font.bmp`
+exists. The ZIP contains 1,226 files totaling 11,744,101 bytes uncompressed.
+All 1,225 BMPs passed header, palette depth, dimension and pixel decoding
+checks. All 614 original hashes matched. The ZIP passed CRC and file-by-file
+comparison with the unpacked folder.
+
+### Sleep and rematches
+
+In the Hub, press Previous from the first row to reach **SLEEP CARD**.
+Confirm toggles it immediately. Only that action writes the preference.
+The single byte at `/.crosspoint/pokemon-sleep` is 1 for on and 0 for off.
+Absent, unreadable or malformed data defaults to off. The flag is separate
+from both `PKSV` v1 slots and `CrossPointSettings`.
+
+Normal sleep uses the card only with an active starter and an enabled flag.
+Quick Resume keeps the retained page. The existing sleep hook flushes the
+reader first. Under the render lock the card borrows the active state and
+uses the existing monochrome sleep refresh. Its temporary UI holds the
+decoder, scanlines and SD tiles off the task stack. The Hub may already
+have exited. If allocation fails, the configured sleep screen still runs.
+The card displays the lead's nickname or species, level, area, up to eight
+badges and the number of caught species.
+
+After beating Blue, the League rows show **PLATEAU** away from Indigo.
+At the Plateau, the usual round and challenge rules apply.
+
+### Release checks
+
+Measured on Linux with pioarduino 6.1.19 and SDK `f588436f25c2`. Values
+are bytes. OTA headroom subtracts the padded image from 6,553,600.
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| `pokemon-x3` (X3 and X4) | 6,297,415 | 77,396 | 6,312,144 | 241,456 |
+
+Stock flash and static RAM both changed by zero bytes. The product adds
+111,432 bytes of linked flash and 576 bytes of static RAM over stock.
+The increase since Slice 3B is 1,910 bytes of flash and no static RAM.
+C3 debug information still reports a 1,648-byte Hub. Sleep allocates
+a 1,504-byte UI only for the duration of drawing the card. The card
+drawing function reserves 176 bytes on the C3 stack, excluding callees.
+
+All five profiles built sequentially in the order `default`, `pokemon-x3`,
+`simulator`, `pokemon-simulator-X3`, `pokemon-simulator-X4`. Both stock
+executables had zero Pokémon symbols under `nm -C`. The three generated
+stock translation files matched the baseline at `891e0f1d2` byte for
+byte. The seven generated data headers in each product environment matched
+the native build.
+
+All 141 selected Debug CTests passed, including 131 Pokémon cases, nine
+I18n and language-cache tests and the language asset publication check.
+The final run used a private RAM-backed temporary directory for test
+fixtures, including the simulated flash image. The language integration
+test installs each starter translation through the production flash HAL.
+
+Run the same smoke scenarios on the two reader profiles after building.
+
+```sh
+for env in simulator pokemon-simulator-X3; do
+  python3 scripts/run_simulator_smoke_test.py --env "$env" --no-build
+  python3 scripts/run_simulator_smoke_test.py --env "$env" --no-build --status-bar-feature
+  python3 scripts/run_simulator_smoke_test.py --env "$env" --no-build --sleep-screen-colors
+done
+```
+
+Both passed the EPUB flow, TXT offset and reopen checks, XTC bitmap
+visibility checks and sleep color and fallback checks. With the complete
+pack, nine panel captures covered the import, lab, two battles, rematches
+and sleep card. The Hub also fit both waiting queues on both panels.
+On X3, a fresh launch with the flag set reproduced the same sleep card.
+Disabling it or omitting the starter reproduced the stock sleep pixels.
+Pre-Champion and on-site League checks retained the existing fight rules.
+
+### Physical X3 and X4 checklist
+
+Repeat on each device with a backed-up test card. These checks require
+hardware. No EPUB cache reset is needed.
+
+1. Verify both SHA-256 entries. Install the universal X3/X4 image and extract
+   the ZIP at the SD root. Check that Home opens Pokémon and that Back
+   restores the reader's orientation and button mapping.
+2. Preview the legacy Squirtle save and confirm its hashes stay unchanged
+   after import. With a separate test save, pick Charmander in Oak's Lab.
+   Check the silhouettes, one-pixel shading and battle back view on the panel.
+3. Toggle the card on, sleep manually, wake and restart. Confirm the lead,
+   area, badge and caught counts. Switch leads, sleep again, then toggle off
+   and verify the configured sleep screen returns. Check Quick Resume and
+   Night Mode separately. Repeat with a pre-starter save and an invalid flag.
+4. Turn pages in EPUB, TXT and XTC, sleep and reopen each book. Verify the
+   same position and that reading credit is applied once. Pause a battle
+   and confirm HP and PP survive sleep. After Blue, check all five PLATEAU
+   rows away from Indigo, then Fly there and start the rematch.
+5. Power off before swapping cards. Repeat with only the legacy pack and
+   with missing art. Check recovery after restoring the card. Inspect serial
+   logs for I/O errors or restarts and measure free heap, largest free block
+   and main and render task stack margins during sleep, saving and battle.
