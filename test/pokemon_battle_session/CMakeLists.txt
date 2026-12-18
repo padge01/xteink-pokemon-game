@@ -1,0 +1,4 @@
+target_sources(pokemon_rules PRIVATE ${REPO_ROOT}/lib/Pokemon/PokemonBattleSession.cpp)
+add_executable(PokemonBattleSessionTest PokemonBattleSessionTest.cpp)
+target_link_libraries(PokemonBattleSessionTest PRIVATE pokemon_rules crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(PokemonBattleSessionTest)

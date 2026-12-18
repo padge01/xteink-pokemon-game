@@ -1001,6 +1001,7 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
       attacker.accuracyStage = defender.accuracyStage;
       attacker.evasionStage = defender.evasionStage;
       for (uint8_t index = 0; index < BATTLE_MOVE_SLOTS; ++index) {
+        attacker.originalPp[index] = attacker.permanentPp(index);
         attacker.moves[index].moveId = defender.moves[index].moveId;
         const MoveData* copiedMove = moveData(defender.moves[index].moveId);
         attacker.moves[index].currentPp = copiedMove == nullptr ? 0 : std::min<uint8_t>(copiedMove->pp, 5U);
@@ -1557,6 +1558,9 @@ BattleTurnResult stepBattle(BattleCombatant& player, BattleCombatant& opponent, 
       result.outcome = BattleOutcome::PlayerWon;
       return result;
     }
+    if (wildEncounter &&
+        (result.opponent.event == BattleLogEvent::Teleported || result.opponent.event == BattleLogEvent::ForcedSwitch))
+      return result;
     result.player = resolveAction(player, opponent, playerMoveSlot, random);
     noteHpAfter(result.player, player, opponent);
 

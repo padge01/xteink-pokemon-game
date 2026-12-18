@@ -1,0 +1,317 @@
+#include <gtest/gtest.h>
+
+#include "PokemonBattleSession.h"
+#include "PokemonGame.h"
+namespace {
+using namespace pokemon;
+constexpr RandomSource low{nullptr, [](void*, uint32_t) { return 0U; }};
+constexpr RandomSource high{nullptr, [](void*, uint32_t n) { return n - 1; }};
+class PokemonBattleSessionTest : public ::testing::Test {
+ protected:
+  PokemonState s;
+  PokemonBattleSession session{s};
+  PokemonRecord& lead = s.party.members[0];
+  SavedBattle& b = s.savedBattle;
+  void SetUp() override {
+    ASSERT_TRUE(startNewGame(s, 4, low));
+    ASSERT_TRUE(createRecord(lead, 150, 40, low));
+    lead.moves[0] = {94, 10};
+  }
+  bool wild(uint16_t species = 19, uint8_t level = 40) {
+    s.wild[0] = {species, level, Gender::Female};
+    s.wildCount = 1;
+    return session.startWild(0, low);
+  }
+  void harmless() {
+    b.opponent.moves = {};
+    b.opponent.moves[0] = {150, 40};
+  }
+  void winTeam() {
+    // Isolate roster transitions. Dragon Rage bypasses stat and type variation.
+    const auto count = b.foeCount;
+    for (uint8_t i = 0; i < count; ++i) {
+      ASSERT_EQ(b.foeSlot, i);
+      EXPECT_TRUE(isSpeciesMarked(s.seen, b.opponent.speciesId));
+      harmless();
+      b.opponent.currentHp = 1;
+      lead.moves[0] = b.player.moves[0] = {82, 10};
+      auto result = session.useMove(0, low);
+      ASSERT_TRUE(result.accepted);
+      ASSERT_EQ(result.phase, i + 1 == count ? BattlePhase::Won : BattlePhase::AwaitingAction);
+    }
+    EXPECT_EQ(b.kind, BattleKind::None);
+  }
+};
+
+TEST_F(PokemonBattleSessionTest, CatchAndKnockoutGiveSameScaledXp) {
+  auto xp = lead.totalXp;
+  ASSERT_TRUE(wild());
+  EXPECT_EQ(s.wildCount, 0);
+  EXPECT_TRUE(isSpeciesMarked(s.seen, 19));
+  auto caught = session.throwBall(BagItem::PokeBall, low);
+  ASSERT_EQ(caught.phase, BattlePhase::Caught);
+  EXPECT_EQ(s.bag[BagItem::PokeBall], 9);
+  EXPECT_EQ(lead.totalXp - xp, 22);
+  ASSERT_EQ(s.party.count, 2);
+  EXPECT_EQ(s.party.members[1].speciesId, 19);
+  EXPECT_EQ(s.party.members[1].gender, Gender::Female);
+  EXPECT_EQ(s.party.members[1].totalXp, xpRequired(40));
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 19));
+  ASSERT_TRUE(wild());
+  b.opponent.currentHp = 1;
+  EXPECT_EQ(session.useMove(0, low).phase, BattlePhase::Won);
+  EXPECT_EQ(lead.totalXp - xp, 44);
+  EXPECT_FALSE(session.resume());
+}
+TEST_F(PokemonBattleSessionTest, CatchOverflowToPcAndFullBoxRejectsWithoutSpending) {
+  s.party.members.fill(lead);
+  s.party.count = 6;
+  ASSERT_TRUE(wild(25, 5));
+  s.bag[BagItem::UltraBall] = 2;
+  EXPECT_EQ(session.throwBall(BagItem::UltraBall, low).phase, BattlePhase::Caught);
+  ASSERT_EQ(s.box.count, 1);
+  EXPECT_EQ(s.box.members[0].speciesId, 25);
+  ASSERT_TRUE(wild());
+  s.box.count = BOX_SIZE;
+  EXPECT_FALSE(session.throwBall(BagItem::UltraBall, low).accepted);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 1);
+}
+TEST_F(PokemonBattleSessionTest, ParticipantsSharePerFoeAndBenchGetsNothing) {
+  s.party.members.fill(lead);
+  s.party.count = 3;
+  const auto xp = lead.totalXp;
+  ASSERT_TRUE(wild());
+  harmless();
+  EXPECT_FALSE(session.switchPokemon(0, low).accepted);
+  ASSERT_TRUE(session.switchPokemon(1, low).accepted);
+  EXPECT_EQ(b.participants, 3);
+  ASSERT_EQ(session.throwBall(BagItem::PokeBall, low).phase, BattlePhase::Caught);
+  EXPECT_EQ(lead.totalXp, xp + 11);
+  EXPECT_EQ(s.party.members[1].totalXp, xp + 11);
+  EXPECT_EQ(s.party.members[2].totalXp, xp);
+}
+TEST_F(PokemonBattleSessionTest, RoadTrainerBonusAndNoTrainerEscape) {
+  s.trainers[0] = {17, TrainerClass::Youngster, 42};
+  s.trainerCount = 1;
+  ASSERT_TRUE(session.startRoadTrainer(0));
+  ASSERT_EQ(b.opponent.level, 40);
+  EXPECT_FALSE(session.run(low).accepted);
+  EXPECT_FALSE(session.throwBall(BagItem::PokeBall, low).accepted);
+  const auto xp = lead.totalXp;
+  b.opponent.currentHp = 1;
+  ASSERT_TRUE(session.useMove(0, low).accepted);
+  EXPECT_EQ(lead.totalXp - xp, 33);
+  EXPECT_EQ(b.foeSlot, 1);
+  EXPECT_EQ(s.trainerCount, 0);
+  EXPECT_EQ(victoryShare(40, 40, true, 3), 11);
+  EXPECT_EQ(victoryShare(40, 40, false, 1), 22);
+  EXPECT_GT(victoryShare(40, 20, false, 1), 22);
+  EXPECT_LT(victoryShare(40, 80, false, 1), 22);
+}
+TEST_F(PokemonBattleSessionTest, AllGymsAndGauntletWithFirstWinAndRematchLevels) {
+  ASSERT_FALSE(session.startLeague(1));
+  for (int pass = 0; pass < 2; ++pass) {
+    for (uint8_t gym = 1; gym <= 13; ++gym) {
+      uint8_t area = 0;
+      while (kantoArea(area)->gymIndex != std::min<uint8_t>(gym, 9)) ++area;
+      s.map = {area, area};
+      EXPECT_FALSE(session.startLeague(gym + 1));
+      ASSERT_TRUE(session.startLeague(gym));
+      const auto last = b.foeCount - 1;
+      EXPECT_EQ(b.opponent.level, gymTeamLevel(gym, 0, pass ? 13 : 0));
+      EXPECT_EQ(b.team[last].level, gymTeamLevel(gym, last, pass ? 13 : 0));
+      if (gym == 1 && pass) {
+        EXPECT_EQ(b.opponent.level, 58);
+        EXPECT_EQ(b.team[last].level, 62);
+      }
+      if (gym == 13) {
+        EXPECT_EQ(b.team[last].speciesId, 9);
+        EXPECT_EQ(b.opponent.level, pass ? 75 : 61);
+        EXPECT_EQ(b.team[last].level, pass ? 80 : 65);
+      }
+      winTeam();
+      ASSERT_EQ(s.battleProgress, pass ? 13 : gym);
+      EXPECT_EQ(s.gauntletRound, gym >= 9 && gym < 13 ? gym - 8 : 0);
+    }
+  }
+}
+TEST_F(PokemonBattleSessionTest, GymWinReleasesBank) {
+  applyCreditedMinutes(s, 420, low);
+  ASSERT_EQ(s.map.area, 5);
+  ASSERT_EQ(s.map.bankedSteps, 120);
+  ASSERT_TRUE(session.startLeague(1));
+  winTeam();
+  EXPECT_EQ(s.map.area, 7);
+  EXPECT_EQ(s.map.bankedSteps, 0);
+}
+TEST_F(PokemonBattleSessionTest, LossAfterFirstFoeKeepsXpAndBadgesAndResetsGauntlet) {
+  s.map = {25, 25};
+  s.battleProgress = 10;
+  s.gauntletRound = 2;
+  ASSERT_TRUE(session.startLeague(11));
+  const auto xp = lead.totalXp;
+  harmless();
+  b.opponent.currentHp = 1;
+  ASSERT_TRUE(session.useMove(0, low).accepted);
+  ASSERT_GT(lead.totalXp, xp);
+  const auto earned = lead.totalXp;
+  b.player.currentHp = lead.hp = 1;
+  b.opponent.moves = {};
+  b.opponent.moves[0] = {98, 1};
+  ASSERT_EQ(session.useMove(0, low).phase, BattlePhase::Lost);
+  EXPECT_EQ(s.gauntletRound, 0);
+  EXPECT_EQ(s.battleProgress, 10);
+  EXPECT_EQ(lead.hp, recordMaxHp(lead));
+  EXPECT_EQ(lead.moves[0].currentPp, moveData(94)->pp);
+  EXPECT_EQ(lead.totalXp, earned);
+  EXPECT_FALSE(session.startLeague(11));
+  EXPECT_TRUE(session.startLeague(9));
+}
+TEST_F(PokemonBattleSessionTest, RoadBlackoutReturnsToLastTown) {
+  s.map = {4, 4};
+  lead.hp = 1;
+  ASSERT_TRUE(wild());
+  b.opponent.moves = {};
+  b.opponent.moves[0] = {98, 1};
+  EXPECT_EQ(session.useMove(0, low).phase, BattlePhase::Lost);
+  EXPECT_EQ(s.map.area, 2);
+  EXPECT_EQ(s.map.highestUnlockedArea, 4);
+  EXPECT_EQ(lead.hp, recordMaxHp(lead));
+}
+TEST_F(PokemonBattleSessionTest, ResumeLastPpChargeAndFoeEffectsWithoutReroll) {
+  lead.moves[0] = {19, 1};
+  ASSERT_TRUE(wild(143, 70));
+  harmless();
+  b.opponent.defenseStage = 2;
+  ASSERT_EQ(session.useMove(0, low).turn.player.event, BattleLogEvent::ChargingMove);
+  ASSERT_TRUE(session.pause());
+  EXPECT_FALSE(session.useMove(0, low).accepted);
+  PokemonState restored = s;
+  PokemonBattleSession next(restored);
+  ASSERT_TRUE(next.resume());
+  ASSERT_FALSE(next.resume());
+  auto& saved = restored.savedBattle;
+  EXPECT_TRUE(saved.player.invulnerable);
+  EXPECT_EQ(saved.player.moves[0].currentPp, 0);
+  EXPECT_EQ(saved.opponent.moves[0].currentPp, 39);
+  EXPECT_EQ(saved.opponent.defenseStage, 2);
+  EXPECT_EQ(saved.participants, 1);
+  EXPECT_EQ(restored.wildCount, 0);
+  auto step = next.useMove(3, low);
+  ASSERT_TRUE(step.accepted);
+  EXPECT_FALSE(saved.player.invulnerable);
+  EXPECT_LT(saved.opponent.currentHp, saved.opponent.maxHp);
+}
+TEST_F(PokemonBattleSessionTest, ForcedSwitchSurvivesPauseAndDoesNotCostTurn) {
+  s.party.members[1] = lead;
+  s.party.count = 2;
+  lead.hp = 1;
+  ASSERT_TRUE(wild());
+  b.opponent.moves = {};
+  b.opponent.moves[0] = {98, 3};
+  ASSERT_EQ(session.useMove(0, low).phase, BattlePhase::MustSwitch);
+  ASSERT_TRUE(session.pause());
+  ASSERT_TRUE(session.resume());
+  EXPECT_FALSE(session.useMove(0, low).accepted);
+  EXPECT_EQ(session.switchPokemon(1, low).phase, BattlePhase::AwaitingAction);
+  EXPECT_EQ(b.opponent.moves[0].currentPp, 2);
+}
+TEST_F(PokemonBattleSessionTest, HealingMedicineAndInvalidUses) {
+  createRecord(lead, 113, 80, low);
+  ASSERT_TRUE(wild());
+  harmless();
+  EXPECT_FALSE(session.useItem(BagItem::Potion, 0, low).accepted);
+  EXPECT_EQ(s.bag[BagItem::Potion], 2);
+  for (auto item : {BagItem::Potion, BagItem::SuperPotion, BagItem::HyperPotion, BagItem::FullRestore}) {
+    s.bag[item] = 1;
+    b.player.currentHp = lead.hp = 1;
+    b.player.status = lead.status = Ailment::Paralysis;
+    ASSERT_TRUE(session.useItem(item, 0, low).accepted);
+    EXPECT_EQ(s.bag[item], 0);
+    EXPECT_EQ(lead.hp,
+              item == BagItem::FullRestore ? recordMaxHp(lead) : 1 + itemData(static_cast<uint8_t>(item))->effectValue);
+    EXPECT_EQ(lead.status, item == BagItem::FullRestore ? Ailment::None : Ailment::Paralysis);
+    EXPECT_EQ(b.player.currentHp, lead.hp);
+  }
+}
+TEST_F(PokemonBattleSessionTest, InvalidChoiceStruggleAndEscape) {
+  ASSERT_TRUE(wild(143, 70));
+  harmless();
+  EXPECT_FALSE(session.useMove(9, low).accepted);
+  for (auto& m : b.player.moves) m.currentPp = 0;
+  ASSERT_TRUE(session.useMove(0, low).turn.player.recoilApplied);
+  EXPECT_EQ(session.run(low).phase, BattlePhase::Fled);
+  EXPECT_FALSE(isSpeciesMarked(s.caught, 143));
+}
+TEST_F(PokemonBattleSessionTest, FailedCatchConsumesBallAndTurn) {
+  ASSERT_TRUE(wild(150, 70));
+  harmless();
+  s.bag[BagItem::GreatBall] = 1;
+  ASSERT_EQ(session.throwBall(BagItem::GreatBall, high).phase, BattlePhase::AwaitingAction);
+  EXPECT_EQ(s.bag[BagItem::GreatBall], 0);
+  EXPECT_EQ(b.opponent.moves[0].currentPp, 39);
+  EXPECT_FALSE(isSpeciesMarked(s.caught, 150));
+}
+
+TEST_F(PokemonBattleSessionTest, CatchAfterTransformPreservesOriginalSpeciesAndSpentPp) {
+  ASSERT_TRUE(wild(132, 30));
+  EXPECT_FALSE(session.switchPokemon(1, low).accepted);
+  lead.hp = b.player.currentHp = 1;
+  ASSERT_TRUE(session.useItem(BagItem::Potion, 0, low).accepted);
+  ASSERT_TRUE(b.opponent.transformed);
+  ASSERT_TRUE(session.pause());
+  ASSERT_TRUE(session.resume());
+  ASSERT_EQ(session.throwBall(BagItem::PokeBall, low).phase, BattlePhase::Caught);
+  const auto& ditto = s.party.members[1];
+  EXPECT_EQ(ditto.speciesId, 132);
+  EXPECT_EQ(ditto.moves[0].moveId, 144);
+  EXPECT_EQ(ditto.moves[0].currentPp, moveData(144)->pp - 1);
+}
+
+TEST_F(PokemonBattleSessionTest, PausedLevelUpKeepsPpAndDoesNotHealAtTown) {
+  createRecord(lead, 1, 6, low);
+  lead.hp = 1;
+  lead.moves[0].currentPp = 1;
+  ASSERT_TRUE(wild());
+  ASSERT_TRUE(session.pause());
+  ASSERT_TRUE(applyCreditedMinutes(s, 90, low));
+  ASSERT_TRUE(session.resume());
+  EXPECT_EQ(b.player.level, lead.level);
+  EXPECT_EQ(b.player.currentHp, lead.hp);
+  EXPECT_LT(lead.hp, recordMaxHp(lead));
+  EXPECT_EQ(b.player.moves[0].currentPp, 1);
+  EXPECT_EQ(b.player.moves[2].moveId, 73);
+}
+
+TEST_F(PokemonBattleSessionTest, SimultaneousLastKnockoutKeepsXpAndRecovers) {
+  lead.moves[0] = {153, 1};
+  ASSERT_TRUE(wild());
+  harmless();
+  b.opponent.currentHp = 1;
+  const auto xp = lead.totalXp;
+  EXPECT_EQ(session.useMove(0, low).phase, BattlePhase::Lost);
+  EXPECT_EQ(lead.hp, recordMaxHp(lead));
+  EXPECT_EQ(lead.totalXp, xp + 22);
+  EXPECT_TRUE(wild());
+}
+
+TEST_F(PokemonBattleSessionTest, TrainerBonusAppliesToGymEliteAndChampion) {
+  for (const uint8_t gym : {1, 9, 13}) {
+    s.map.area = s.map.highestUnlockedArea = gym == 1 ? 5 : 25;
+    s.battleProgress = gym - 1;
+    s.gauntletRound = gym <= 9 ? 0 : 4;
+    const auto level = gymTeamLevel(gym, 0, s.battleProgress);
+    createRecord(lead, 150, level, low);
+    lead.moves[0] = {82, 10};
+    const auto xp = lead.totalXp;
+    ASSERT_TRUE(session.startLeague(gym));
+    harmless();
+    b.opponent.currentHp = 1;
+    ASSERT_TRUE(session.useMove(0, low).accepted);
+    EXPECT_EQ(lead.totalXp - xp, (level * 55 * 3 + 100) / 200);
+    ASSERT_TRUE(session.pause());
+    ASSERT_TRUE(forfeitSavedBattle(s));
+    EXPECT_EQ(s.gauntletRound, 0);
+  }
+}
+}  // namespace

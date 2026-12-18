@@ -67,7 +67,12 @@ struct BattleCombatant {
   uint8_t mimicSlot = 0;
   uint8_t mimicOriginalPp = 0;
   bool transformed = false;
+  std::array<uint8_t, BATTLE_MOVE_SLOTS> originalPp{};
   uint16_t transformedFromSpeciesId = 0;
+  uint8_t permanentPp(uint8_t slot) const {
+    if (transformed) return originalPp[slot];
+    return mimicActive && slot == mimicSlot ? mimicOriginalPp : moves[slot].currentPp;
+  }
   uint16_t realSpeciesId() const {
     return transformed && transformedFromSpeciesId != 0 ? transformedFromSpeciesId : speciesId;
   }

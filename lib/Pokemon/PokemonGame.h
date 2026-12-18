@@ -13,6 +13,7 @@ uint16_t recordMaxHp(const PokemonRecord& record);
 void healParty(PokemonParty& party);
 bool createRecord(PokemonRecord& record, uint16_t speciesId, uint8_t level, const RandomSource& random);
 void grantXp(PokemonRecord& record, uint32_t xp);
+void grantPartyXp(PokemonState& state, uint8_t slot, uint16_t xp);
 uint8_t waitingMove(const PokemonRecord& record);
 // Replace slot 0..3 or pass BATTLE_MOVE_SLOTS to skip.
 bool resolveMove(PokemonState& state, uint8_t partySlot, uint8_t replaceSlot);

@@ -23,7 +23,7 @@ void learnAtLevel(PokemonRecord& p) {
   for (size_t i = 0; i < list.size(); ++i) {
     const auto& entry = list[i];
     if (entry.level != p.level) continue;
-    auto* empty = static_cast<BattleMoveSlot*>(nullptr);
+    BattleMoveSlot* empty = nullptr;
     bool known = false;
     for (auto& slot : p.moves) {
       if (slot.moveId == entry.moveId) known = true;
@@ -105,22 +105,6 @@ void trailItems(PokemonState& s, const RandomSource& rng) {
   add(s.bag.counts[choice]);
 }
 
-void readingXp(PokemonState& s, uint8_t amount) {
-  for (uint8_t i = 0; i < s.party.count; ++i) {
-    auto& p = s.party.members[i];
-    const auto previous = p.level;
-    grantXp(p, amount);
-    if (battling(s) && s.savedBattle.playerSlot == i && previous != p.level) {
-      auto& player = s.savedBattle.player;
-      player.level = p.level;
-      player.currentHp = p.hp;
-      player.maxHp = recordMaxHp(p);
-      if (!player.transformed)
-        for (size_t j = 0; j < p.moves.size(); ++j)
-          if (!player.moves[j].moveId) player.moves[j] = p.moves[j];
-    }
-  }
-}
 }  // namespace
 
 uint16_t recordMaxHp(const PokemonRecord& p) {
@@ -158,12 +142,33 @@ bool createRecord(PokemonRecord& p, uint16_t id, uint8_t level, const RandomSour
 void grantXp(PokemonRecord& p, uint32_t xp) {
   if (!p.level || p.level >= 100) return;
   p.totalXp += std::min<uint32_t>(xp, xpRequired(100) - p.totalXp);
+  if (p.totalXp < xpRequired(p.level + 1)) return;
   const auto oldMax = recordMaxHp(p);
   while (p.level < 100 && p.totalXp >= xpRequired(p.level + 1)) {
     ++p.level;
     learnAtLevel(p);
   }
   refreshHp(p, oldMax);
+}
+
+void grantPartyXp(PokemonState& s, uint8_t slot, uint16_t xp) {
+  if (!xp || slot >= s.party.count) return;
+  auto& p = s.party.members[slot];
+  const auto previous = p.level;
+  grantXp(p, xp);
+  if (!battling(s) || s.savedBattle.playerSlot != slot || previous == p.level) return;
+  // Preserve stages, temporary moves and spent PP while adding newly learned moves.
+  auto& player = s.savedBattle.player;
+  player.level = p.level;
+  player.currentHp = p.hp;
+  player.maxHp = recordMaxHp(p);
+  for (size_t j = 0; j < p.moves.size(); ++j) {
+    if (player.transformed) {
+      player.originalPp[j] = p.moves[j].currentPp;
+    } else if (!player.moves[j].moveId) {
+      player.moves[j] = p.moves[j];
+    }
+  }
 }
 
 uint8_t waitingMove(const PokemonRecord& p) {
@@ -241,7 +246,8 @@ bool applyCreditedMinutes(PokemonState& s, uint32_t minutes, const RandomSource&
     const auto before = s.readingMinutes / READING_MINUTES_PER_XP;
     s.readingMinutes += delta;
     minutes -= delta;
-    readingXp(s, s.readingMinutes / READING_MINUTES_PER_XP - before);
+    const uint16_t xp = s.readingMinutes / READING_MINUTES_PER_XP - before;
+    for (uint8_t i = 0; i < s.party.count; ++i) grantPartyXp(s, i, xp);
     if (s.readingMinutes % ENCOUNTER_CHECK_MINUTES == 0) findWild(s, rng);
     if (s.readingMinutes % TRAINER_CHECK_MINUTES == 0 && mapAllowsRoadTrainers(s.map.area) &&
         s.trainerCount < TRAINER_CAPACITY && checkDue(s.trainerMisses, rng)) {
