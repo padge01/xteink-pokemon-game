@@ -69,3 +69,34 @@ The stock and base builds produced identical translation files and identical sor
 Use `uvx --from "pioarduino==6.1.19" pio run -e <environment>` for each of `default`, `pokemon-x3`, `pokemon-simulator-X3`, `pokemon-simulator-X4` and `simulator` in that order. Run translation generation and CMake configuration separately from PlatformIO because they can regenerate translation files.
 
 On a physical X3, boot the product build with the SD pack, select Pokémon and check 001, 004, 007 and 025. Toggle twice, exit and reopen. Repeat after powering down and removing the pack. Expect “Copy /pokemon to SD card.” and a working Back button. Read and turn pages in all three formats, then sleep and wake. Check serial logs for storage errors or restarts. No reader cache reset is needed.
+
+## Slice 1B progression and battles
+
+The rules now cover reading credit, party and PC records, encounter queues, move choices, evolution and battles through the League and rematches. Device builds still open the Slice 0 artwork check. No reader hook writes game data yet.
+
+### Slice 2 service and save contract
+
+- Keep one `PokemonTracker` across books. Call `beginSession` on entry, `pageTurn` on accepted turns, `poll` on reader ticks and `endSession` on sleep or exit. Supply monotonic wrapping milliseconds. The first turn opens a five-minute window. Turns less than a second apart do not extend it. A late poll counts just the active part. End closes the window once and keeps sub-minute credit in memory.
+- Pass each returned minute delta once to `applyCreditedMinutes`. Persist `bankedMinutes` even when `starterSpeciesId == 0`. `startNewGame` rolls gender from the species table and consumes that bank. Keep a dirty state for delayed writes and retries. Reapplying a delta after an SD error would duplicate progress. Pass a valid `RandomSource` with exclusive upper bounds. The service owns any PRNG state needed for reproducible future draws.
+- Each minute advances one map step. Each pair of minutes grants every party member 1 XP. Rolls use the cumulative reading clock. Wild checks run every 15 minutes and road checks every 30 on eligible routes. Each succeeds two times in five and is guaranteed after three misses. Hourly drops independently check for a ball (3/5), potion (2/5) and evolution item (1/10, guaranteed after nine misses). When a party or PC member can evolve into an uncaught species with an item, three quarters of those item draws select from the items needed. The remaining draws use the full six-item pool.
+- Store XP and validate the level against `xpRequired`, including the level 100 cap. Moves contain remaining PP. Pending choices are bits indexed by learnset position. Resolve them in order before evolving. Pass a party slot and optional stone to `evolvePokemon` to confirm evolution. Nicknames hold up to 32 bytes plus a terminator. Empty means use the species name.
+- Encode `PKSV` fields explicitly. Validate IDs, counts, move and PP bounds, HP, gender, map, progress, queue counters and battle invariants before exposing the state. The party has six slots and the PC has 151. Handle importer capacity errors before writing. Never truncate the source save. The bag uses the generated item IDs directly.
+- Bind one `PokemonBattleSession` to the validated state. Starting a wild or road battle consumes the selected queue entry. Save the party, bag and complete `savedBattle` together. Both combatants, the roster, slots, participant mask and escape attempts survive pause. Rebind after load and call `resume` without rolling a new opponent. Reading still grants XP during a pause and skips town healing. A completed battle clears its snapshot.
+- Each foe awards XP once. Scale the level-adjusted award by 55%, multiply by 3/2 for trainers, divide by the number of participants and round once to the nearest integer with a minimum of one per fighter. A catch pays the same as a wild knockout. Loss keeps previous awards and returns the party to a town. `battleProgress` records the furthest win. `gauntletRound` selects the next League opponent and resets on loss, forfeit or victory over Blue. After win 13, gyms and the League use rematch levels and new road opponents are level 55–75.
+
+### Slice 1B verification
+
+All 101 Pokémon CTests passed. They include the previous 22, four tracker cases, ten progression cases, 48 battle cases and 17 session cases. Build the four earlier native executables plus `PokemonTrackerTest`, `PokemonGameTest`, `PokemonBattleTest` and `PokemonBattleSessionTest`. Run `ctest -R Pokemon --output-on-failure` in the test build directory.
+
+A C3 size probe with the RISC-V 14.2.0 toolchain measured 9,820 bytes for `PokemonState`, including 9,062 for the PC and 200 for `SavedBattle`. Each record is 60 bytes. The tracker is 16 bytes and the session is 12 bytes. Keep state off the task stack. The largest individual rules frame reported by a separate C++17 `-Os -fstack-usage` compile was 144 bytes. This excludes callers, callbacks and nested frames.
+
+| Slice 1B build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| `pokemon-x3` | 6,190,293 | 76,836 | 6,205,024 | 348,576 |
+
+Both builds matched Slice 1A. Stock flash and static RAM changed by zero bytes from `4eefdc6c27`. The product adds 4,310 bytes of linked flash and 16 bytes of static RAM relative to stock. The linker discards unreferenced gameplay code until the service uses it. Remeasure when connecting that service.
+
+All five sequential builds passed with pioarduino 6.1.19 in the order `default`, `pokemon-x3`, `simulator`, `pokemon-simulator-X3` and `pokemon-simulator-X4`. Both stock executables had zero Pokémon symbols under `nm -C`. All seven generated headers matched the host in each product build.
+
+Use the physical X3 artwork and reader checks above for this slice. Once the service is connected, verify pre-starter banking, sleep followed by exit, and resuming a charged move with zero remaining PP. Measure free heap, largest block and task stack margin with the PC full. No reader cache reset is needed.
