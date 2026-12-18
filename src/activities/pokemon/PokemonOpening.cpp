@@ -275,7 +275,7 @@ class PokemonLegacyImportActivity final : public Opening {
     ui.text(80, y + 41, tr(STR_POKEMON_CONTINUE));
     ui.text(80, y + 102, tr(STR_POKEMON_NEW));
     ui.text(ui.w / 2, y + 189,
-            tr(status == LegacySaveStatus::OlderSnapshotOnly ? STR_POKEMON_LEGACY_OLDER : STR_POKEMON_SAFE), 2,
+            status == LegacySaveStatus::OlderSnapshotOnly ? tr(STR_POKEMON_LEGACY_OLDER) : tr(STR_POKEMON_SAFE), 2,
             Align::Center, ui.w - 32);
     ui.footer(tr(STR_SELECT), true);
   }
@@ -310,7 +310,7 @@ class PokemonLegacyNoticeActivity final : public Opening {
         status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_LEGACY_ERROR) : tr(STR_POKEMON_LEGACY_INCOMPATIBLE);
     ui.text(ui.w / 2, mid - 24, heading, 2, Align::Center, ui.w - 32);
     ui.text(ui.w / 2, mid + 24, tr(STR_POKEMON_SAFE), 2, Align::Center, ui.w - 32);
-    ui.footer(tr(status == LegacySaveStatus::ReadError ? STR_POKEMON_RETRY : STR_POKEMON_NEW), true);
+    ui.footer(status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_RETRY) : tr(STR_POKEMON_NEW), true);
   }
 };
 }  // namespace
