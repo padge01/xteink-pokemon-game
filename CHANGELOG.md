@@ -17,16 +17,27 @@
 - Added reading credit, party growth, catching and resumable battle rules for the Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
 - Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
 
+- On Pokémon builds, when party and PC Box are both full, selecting a wild encounter shows a warning (`PC BOX FULL!` / `CANNOT CATCH`) before consuming the encounter so rare encounters stay safe until you make room or choose `FIGHT ONLY`.
+- On Pokémon builds, v0.1 save opening checks report when only an older snapshot fits, when a v0.1 save exceeds v1 limits, or when reading fails instead of disguising them as a fresh install. Imports verify the previewed snapshot sequence.
+
 ### Changed
 
 - The Hub counts every kind of ball and medicine in your supplies.
 - Nicknames appear in the PC Box and when you open a Pokémon, with the species name below.
 - After a catch, see whether the Pokémon joined your party or went to the PC Box. When a trainer has another Pokémon, the battle summary names it if there's room.
-- The universal X3/X4 Pokémon build uses 6,302,415 bytes of linked flash and 77,428 bytes of static RAM. Its 6,317,136-byte image leaves 236,464 bytes in the OTA slot. Stock flash and static RAM usage are unchanged.
+- Disabled stock CrossInk OTA update checks and installs on Pokémon builds so updating from Settings cannot replace the Pokémon firmware with stock CrossInk.
+- Updated `scripts/package_pokemon_v2_release.py` to validate and package the full 1,225-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
+- The universal X3/X4 Pokémon build uses 6,297,271 bytes of linked flash and 77,436 bytes of static RAM. Its 6,312,000-byte image leaves 241,600 bytes in the OTA slot (5,136 bytes smaller than before disabling stock OTA). Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
 
 ### Fixed
 
 - After beating Blue, the League list shows PLATEAU when you need to Fly back to Indigo for a rematch.
+- Protected oversized future-format `PKSV` save slots from being treated as empty or overwritten during load or save.
+- Retried dirty Pokémon sleep checkpoints after activity teardown frees reader RAM, and logged failed reader restart flushes without blocking book progress saves.
+- Ensured evolving a Pokémon with no damaging moves grants its highest-level learned damaging move (in an empty slot or as a pending move choice) without silently overwriting chosen moves.
+- Kept the 3× wild encounter weight while any reachable evolution in a species' family remains uncaught.
+- Fixed the battle AI estimator to score impossible underleveled OHKO moves as zero damage instead of full HP.
+- Rejected saves with a non-zero `gauntletRound` away from Indigo Plateau and bounded `bankedMinutes` / `applyCreditedMinutes()` against absurd values.
 
 See the [X3/X4 hardware checklist](docs/pokemon/architecture.md#physical-x3-and-x4-checklist) for release testing.
 

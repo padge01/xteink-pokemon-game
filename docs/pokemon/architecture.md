@@ -605,3 +605,28 @@ copy of a save. No cache reset is needed.
 3. In a trainer battle, heal a benched Pokémon and confirm its HP after a
    pause and restart. Knock out the first foe and check the `NEXT:` line.
 4. Beat a Gym Leader and compare the bag before and after.
+
+## v1.0 hardening (Part 1)
+
+- **Oversized future saves (`PokemonStore`)**: `readFile()` returns an explicit `ReadStatus` (`Absent`, `Ok`, `Oversized`, `Error`). Oversized files peek their 6-byte magic+version header. During `load()`, an oversized slot is skipped so a valid v1 sibling can still load, while two oversized protected slots refuse to load as a blank game. During `save()`, any oversized future-version or unprovable non-`PKSV` file blocks overwrite.
+- **Legacy v0.1 diagnostics (`PokemonLegacyImport`, `PokemonStore`, `PokemonService`, `PokemonOpening`)**: `inspectLegacySave()` returns `LegacySaveStatus` (`Absent`, `Ready`, `OlderSnapshotOnly`, `Incompatible`, `ReadError`). I/O and allocation failures never disguise as `Absent`. When a newer valid v0.1 snapshot exceeds v1 limits (>151 box or >255 stones), the opening offers `OlderSnapshotOnly` with a notice or shows `Incompatible` before allowing `NEW GAME`. `importLegacySave(expectedSequence)` binds the import to the previewed snapshot sequence.
+- **Sleep and restart checkpoints (`PokemonHooks`, `ActivityManager`, readers)**: `onReaderFlush()` and `onBeforeSleep()` return `bool`, and `flushIfDirty()` retries a dirty save in `ActivityManager::goToSleep()` after `exitActivity()` and stack teardown free reader heap without double-crediting reading time. Restart checkpoints log flush failures without blocking book progress saves.
+- **Stock OTA protection & release packager (`OtaUpdater`, `OtaUpdateActivity`, `scripts/package_pokemon_v2_release.py`)**: Under `CROSSINK_ENABLE_POKEMON`, stock CrossInk OTA checks and installs are disabled and report `STR_POKEMON_OTA_DISABLED` without prompting for Wi-Fi. `scripts/package_pokemon_v2_release.py` now validates and packages all 1,225 Yellow SD-pack BMPs alongside `firmware-x3-x4.bin` while keeping `manifest.json` pinned to the 614 base assets.
+- **Core gameplay and engine safety**:
+  - `PokemonBattleActivity` warns (`PC BOX FULL!` / `CANNOT CATCH`) before consuming a wild encounter when party and PC Box are both full, keeping the encounter queued on `BACK` or allowing `FIGHT ONLY` for XP.
+  - `evolvePokemon()` calls `ensureDamagingMoveOnEvolution()` after `learnAtLevel()` so evolving without a damaging move places the highest-level damaging move with `level <= p.level` into an empty slot or `pendingMoves` without overwriting chosen moves.
+  - `PokemonBattle.cpp` shares `canHitOhko()` between OHKO execution and `estimateMoveDamage()`, so underleveled OHKO moves estimate `0`.
+  - `PokemonKantoMap.cpp` keeps `MAP_UNCAUGHT_WEIGHT_MULTIPLIER` (3×) active while any reachable evolution in a species' family remains uncaught.
+  - `PokemonSaveCodec.cpp` rejects `gauntletRound != 0` when `map.area != MAP_INDIGO_PLATEAU`. `startNewGame()` and `applyCreditedMinutes()` cap `bankedMinutes` / credited deltas at `MAX_BANKED_MINUTES` (`1,000,000`).
+
+### Hardening Part 1 verification
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `4eefdc6c27` default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Hardening Part 1 default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Hardening Part 1 pokemon-x3 | 6,297,271 | 77,436 | 6,312,000 | 241,600 |
+
+Disabling stock OTA on `pokemon-x3` reduced the firmware image by 5,136 bytes (from 6,317,136 B to 6,312,000 B), raising OTA headroom to 241,600 B while static RAM increased by 8 bytes (77,428 B → 77,436 B). Both `default/firmware.elf` and `simulator/program` had zero Pokémon symbols under `nm -C`, and stock generated `I18nKeys.h`, `I18nStrings.h`, and `I18nStrings.cpp` matched `4eefdc6c27` byte for byte with `include_pokemon=False` and `--strip-unused`.
+
+All 156 selected C++ CTests passed (147 Pokémon tests + 9 I18n/Language tests), plus all 15 Python `pokemon_art_pack` tests passed under `/usr/bin/python3` (with Pillow). `scripts/package_pokemon_v2_release.py` validated the 1,225-BMP Yellow SD pack (614 base manifest entries).
