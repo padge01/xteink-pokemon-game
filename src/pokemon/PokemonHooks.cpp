@@ -7,6 +7,7 @@
 
 #include "PokemonService.h"
 #include "activities/pokemon/PokemonHubActivity.h"
+#include "activities/pokemon/PokemonScreen.h"
 
 namespace pokemon {
 PokemonService& pokemonService() {
@@ -24,6 +25,12 @@ void onReaderPoll() { pokemonService().onReaderPoll(millis()); }
 void onReaderPageTurn(bool) { pokemonService().onReaderPageTurn(millis()); }
 void onReaderFlush() { pokemonService().onReaderFlush(millis()); }
 void onBeforeSleep() { pokemonService().onBeforeSleep(millis()); }
+
+bool tryRenderSleepCard(GfxRenderer& renderer) {
+  if (!pokemon::PokemonStore::sleepCardEnabled()) return false;
+  const auto* state = pokemonService().state();
+  return state && state->starterSpeciesId && pokemon::drawSleepCard(renderer, *state);
+}
 
 std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input) {
   auto activity = makeUniqueNoThrow<PokemonHubActivity>(renderer, input);

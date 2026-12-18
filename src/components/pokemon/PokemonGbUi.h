@@ -10,14 +10,14 @@ enum class Align { Left, Center, Right };
 // One set of SD tiles and scanlines per adventure, shared by its child activities.
 class PokemonGbUi {
   GfxRenderer& r;
-  MappedInputManager& input;
+  MappedInputManager* input;
   uint8_t glyphs[56 * 16]{}, border[8 * 6]{};
   bool font = false, frame = false;
   int padding = 0, footerY = 0, headerY = 0;
   void tile(int x, int y, const uint8_t* bits, int stride, int scale, bool black = true);
 
  public:
-  PokemonGbUi(GfxRenderer& renderer, MappedInputManager& mapped) : r(renderer), input(mapped) {}
+  explicit PokemonGbUi(GfxRenderer& renderer, MappedInputManager* mapped = nullptr) : r(renderer), input(mapped) {}
   PokemonArt art;
   int w = 0, h = 0;
   void load();

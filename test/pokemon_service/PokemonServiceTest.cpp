@@ -8,6 +8,8 @@
 
 #include <fstream>
 
+#include "activities/pokemon/PokemonScreen.h"
+
 namespace pokemon {
 namespace {
 struct PokemonServiceTest : testing::Test {
@@ -41,6 +43,13 @@ TEST_F(PokemonServiceTest, IdenticalReaderHooksAcrossFormatsAndWrap) {
     ASSERT_TRUE(pokemonService().state());
     EXPECT_EQ(pokemonService().state()->bankedMinutes, sessions * 2);
   }
+}
+TEST_F(PokemonServiceTest, SleepCardIgnoresOptInWithoutStarter) {
+  GfxRenderer renderer;
+  EXPECT_FALSE(PokemonHooks::tryRenderSleepCard(renderer));
+  ASSERT_TRUE(PokemonStore::setSleepCardEnabled(true));
+  EXPECT_FALSE(PokemonHooks::tryRenderSleepCard(renderer));
+  EXPECT_EQ(Storage.writes, 1U);
 }
 TEST_F(PokemonServiceTest, CreditFractionsAcrossBooksAndBankBeforeStarting) {
   service.onReaderEnter(0);

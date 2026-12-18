@@ -26,6 +26,26 @@ struct PokemonStoreTest : testing::Test {
     return store.save(*s, ++seed);
   }
 };
+TEST_F(PokemonStoreTest, SleepCardRequiresExplicitOptInAndLeavesSaveAlone) {
+  constexpr auto path = "/.crosspoint/pokemon-sleep";
+  ASSERT_TRUE(write(5));
+  const auto before = Storage.files.at(A);
+  EXPECT_FALSE(PokemonStore::sleepCardEnabled());
+  ASSERT_TRUE(PokemonStore::setSleepCardEnabled(true));
+  EXPECT_TRUE(PokemonStore::sleepCardEnabled());
+  EXPECT_EQ(Storage.files.at(path).size(), 1U);
+  ASSERT_TRUE(PokemonStore::setSleepCardEnabled(false));
+  EXPECT_FALSE(PokemonStore::sleepCardEnabled());
+  Storage.files[path] = {1, 1};
+  EXPECT_FALSE(PokemonStore::sleepCardEnabled());
+  Storage.files[path] = {2};
+  EXPECT_FALSE(PokemonStore::sleepCardEnabled());
+  Storage.limit = 0;
+  EXPECT_FALSE(PokemonStore::setSleepCardEnabled(true));
+  EXPECT_FALSE(PokemonStore::sleepCardEnabled());
+  EXPECT_EQ(Storage.files.at(A), before);
+  EXPECT_EQ(store.generation(), 1U);
+}
 TEST_F(PokemonStoreTest, AlternatesAndRestoresHighestGeneration) {
   ASSERT_TRUE(write(5));
   auto first = Storage.files.at(A);

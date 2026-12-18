@@ -128,8 +128,9 @@ void PokemonGbUi::header(const char* title) {
   for (int i = 0; i < count; ++i) r.fillRect(x + 4 + i * 7, headerY + 4, 5, 10);
 }
 void PokemonGbUi::footer(const char* confirm, bool cycle) {
+  if (!input) return;  // Sleep cards have no controls.
   const auto labels =
-      input.mapLabels(tr(STR_BACK), confirm, cycle ? tr(STR_POKEMON_PREV) : "", cycle ? tr(STR_POKEMON_NEXT) : "");
+      input->mapLabels(tr(STR_BACK), confirm, cycle ? tr(STR_POKEMON_PREV) : "", cycle ? tr(STR_POKEMON_NEXT) : "");
   const char* buttons[] = {labels.btn1, labels.btn2, labels.btn3, labels.btn4};
   const int width = (w - 2 * padding - 24) / 4;
   for (int i = 0; i < 4; ++i) {

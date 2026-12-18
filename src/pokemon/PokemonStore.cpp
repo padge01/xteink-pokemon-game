@@ -8,6 +8,7 @@
 
 namespace pokemon {
 namespace {
+constexpr auto SLEEP_CARD = "/.crosspoint/pokemon-sleep";
 constexpr const char* CURRENT[] = {"/.crosspoint/pokemon-save-a.bin", "/.crosspoint/pokemon-save-b.bin"};
 constexpr const char* LEGACY[] = {"/.crosspoint/pokemon-a.bin", "/.crosspoint/pokemon-b.bin"};
 
@@ -81,6 +82,38 @@ bool legacy(LegacySavePreview& preview, PokemonState* state, RandomSource* rng) 
   return true;
 }
 }  // namespace
+
+bool PokemonStore::sleepCardEnabled() {
+  if (!Storage.ready() || !Storage.exists(SLEEP_CARD)) return false;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", SLEEP_CARD, file)) {
+    LOG_ERR("PKMN", "Cannot open %s", SLEEP_CARD);
+    return false;
+  }
+  uint8_t value = 0;
+  const bool ok = file.fileSize64() == 1 && file.read(&value, 1) == 1 && value <= 1;
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot read %s", SLEEP_CARD);
+    return false;
+  }
+  return value == 1;
+}
+
+bool PokemonStore::setSleepCardEnabled(bool enabled) {
+  // The Hub only offers this after the save directory has been created.
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", SLEEP_CARD, file)) {
+    LOG_ERR("PKMN", "Cannot open %s for writing", SLEEP_CARD);
+    return false;
+  }
+  const uint8_t value = enabled;
+  const bool ok = file.write(&value, 1) == 1 && file.sync();
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot write %s", SLEEP_CARD);
+    return false;
+  }
+  return true;
+}
 
 bool PokemonStore::load(PokemonState& state, uint32_t& rng) {
   loaded_ = false;

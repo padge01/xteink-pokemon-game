@@ -7,6 +7,8 @@ namespace pokemon {
 // One writer per service. Load establishes the generation and inactive slot.
 class PokemonStore {
  public:
+  static bool sleepCardEnabled();
+  static bool setSleepCardEnabled(bool enabled);
   bool load(PokemonState& state, uint32_t& rng);
   bool save(const PokemonState& state, uint32_t rng);
   bool peekLegacySave(LegacySavePreview& preview) const;

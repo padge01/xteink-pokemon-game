@@ -2,7 +2,9 @@
 #include "PokemonScreen.h"
 
 #include <I18n.h>
+#include <Memory.h>
 
+#include <algorithm>
 #include <cctype>
 
 namespace pokemon {
@@ -10,6 +12,39 @@ void upper(char* dest, size_t size, const char* name) {
   snprintf(dest, size, "%s", name);
   for (; *dest; ++dest) *dest = toupper(static_cast<unsigned char>(*dest));
 }
+bool drawSleepCard(GfxRenderer& renderer, const PokemonState& state) {
+  // The Hub may already be gone. Keep the tile cache and scanlines off the sleep stack.
+  auto ui = makeUniqueNoThrow<PokemonGbUi>(renderer);
+  if (!ui) {
+    LOG_ERR("PKMN", "Cannot allocate %zu sleep UI bytes", sizeof(PokemonGbUi));
+    return false;
+  }
+  renderer.setOrientation(GfxRenderer::Portrait);
+  ui->load();
+  renderer.clearScreen();
+  ui->header(tr(STR_POKEMON_SLEEP_TITLE));
+  const auto& lead = state.party.members[0];
+  const int mid = ui->h / 2;
+  if (!ui->art.front(renderer, lead.speciesId, Rect{24, mid - 208, ui->w - 48, 288}, 5))
+    ui->center(mid - 72, tr(STR_POKEMON_ART_MISSING));
+
+  char line[64];
+  upper(line, sizeof(line), speciesData(lead.speciesId)->name);
+  ui->center(mid + 112, lead.nickname[0] ? lead.nickname : line, 4);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), lead.level);
+  ui->center(mid + 166, line, 3);
+  upper(line, sizeof(line), kantoArea(state.map.area)->name);
+  ui->center(mid + 234, line);
+  unsigned caught = 0;
+  for (uint16_t id = 1; id <= KANTO_SPECIES_COUNT; ++id) caught += isSpeciesMarked(state.caught, id);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_SLEEP_STATS_FORMAT),
+           std::min<unsigned>(state.battleProgress, GYM_TOWN_COUNT), caught);
+  const int y = ui->h - 86;
+  renderer.fillRect(24, y, ui->w - 48, 48);
+  ui->text(ui->w / 2, y + 16, line, 2, Align::Center, ui->w - 64, false);
+  return true;
+}
+
 bool ready(const PokemonRecord& p, EvolutionItem item) {
   if (p.pendingMoves) return false;
   for (const auto& rule : evolutionsFor(p.speciesId))

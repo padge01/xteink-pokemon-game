@@ -7,6 +7,8 @@ class PokemonHubActivity final : public Activity {
   pokemon::PokemonGbUi ui;
   const pokemon::PokemonState* state = nullptr;
   const char* message = nullptr;
+  static constexpr int menuRows = 7;
+  bool sleepCard = false;
   bool retrySave = false;
   void openSelection();
   void saveError();
@@ -19,7 +21,7 @@ class PokemonHubActivity final : public Activity {
   void menu();
 
  public:
-  PokemonHubActivity(GfxRenderer& r, MappedInputManager& input) : Activity("PokemonHub", r, input), ui(r, input) {}
+  PokemonHubActivity(GfxRenderer& r, MappedInputManager& input) : Activity("PokemonHub", r, input), ui(r, &input) {}
   void onEnter() override;
   void onExit() override;
   void render(RenderLock&&) override;

@@ -34,6 +34,7 @@ class PokemonScreen : public Activity {
   void loop() final;
   void render(RenderLock&&) final;
 };
+bool drawSleepCard(GfxRenderer& renderer, const PokemonState& state);
 void upper(char* dest, size_t size, const char* name);
 bool ready(const PokemonRecord& p, EvolutionItem item = EvolutionItem::None);
 struct Inventory {

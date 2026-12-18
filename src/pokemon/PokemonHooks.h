@@ -14,6 +14,7 @@ void onReaderPoll();
 void onReaderPageTurn(bool forward);
 void onReaderFlush();
 void onBeforeSleep();
+bool tryRenderSleepCard(GfxRenderer& renderer);
 std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input);
 #else
 inline void onReaderEnter(const char*) {}

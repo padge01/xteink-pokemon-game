@@ -18,6 +18,11 @@ using namespace pokemon;
 
 void PokemonHubActivity::openSelection() {
   const int index = selection - specials();
+  if (index == menuRows - 1) {
+    if (!PokemonStore::setSleepCardEnabled(!sleepCard)) message = tr(STR_POKEMON_SAVE_ERROR);
+    sleepCard = PokemonStore::sleepCardEnabled();
+    return;
+  }
   if (index == 2) {
     nextCard(1);
     return;
@@ -73,6 +78,7 @@ void PokemonHubActivity::onEnter() {
   previous = renderer.getOrientation();
   if (renderer.getScreenWidth() > renderer.getScreenHeight()) renderer.setOrientation(GfxRenderer::Portrait);
   ui.load();
+  sleepCard = PokemonStore::sleepCardEnabled();
   auto& service = pokemonService();
   if (!Storage.exists("/pokemon/heroes/004.bmp"))
     message = tr(STR_POKEMON_ART_MISSING);
@@ -140,7 +146,7 @@ void PokemonHubActivity::loop() {
   } else if (confirm) {
     openSelection();
   } else {
-    const int n = 6 + specials();
+    const int n = menuRows + specials();
     selection = (selection + delta + n) % n;
   }
   requestUpdate();
@@ -200,7 +206,7 @@ void PokemonHubActivity::journey() {
 void PokemonHubActivity::menu() {
   const int top = ui.dialogue(320, tr(STR_POKEMON_START), false);
   const int extra = specials();
-  const int step = extra ? 280 / (6 + extra) : 46;
+  const int step = (extra ? 280 : 288) / (menuRows + extra);
   const char* rows[] = {tr(STR_POKEMON_MAP),  tr(STR_POKEMON_TITLE), tr(STR_POKEMON_POKEDEX),
                         tr(STR_POKEMON_ITEM), tr(STR_POKEMON_GYMS),  tr(STR_POKEMON_PC)};
   int y = top + (extra ? 26 : 37), index = 0;
@@ -225,6 +231,7 @@ void PokemonHubActivity::menu() {
     y += 10;
   }
   for (const auto* label : rows) row(label);
+  row(sleepCard ? tr(STR_POKEMON_SLEEP_ON) : tr(STR_POKEMON_SLEEP_OFF));
 }
 void PokemonHubActivity::render(RenderLock&&) {
   renderer.clearScreen();

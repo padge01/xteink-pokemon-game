@@ -1,5 +1,9 @@
 #include "SleepActivity.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
+
 #include <BitmapHelpers.h>
 #include <BmpToBmpConverter.h>
 #include <Epub.h>
@@ -628,6 +632,13 @@ void SleepActivity::paintSleepScreen() {
     if (!quickResumeBackgroundAvailable) return renderDefaultSleepScreen();
     return renderLastScreenSleepScreen();
   }
+
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (PokemonHooks::tryRenderSleepCard(renderer)) {
+    display.setInverted(false);
+    return displayMonochromeSleepScreen();
+  }
+#endif
 
   const auto sleepScreen = SETTINGS.sleepScreen;
   const bool sleepScreenUsesRecentBooks = sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::READING_STATS_SLEEP ||
