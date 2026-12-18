@@ -61,6 +61,7 @@ bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds
   FsFile file;
   if (!openPath(file, path)) return false;
   bitmap.emplace(file);
+  bool oversized = false;
   const auto stream = [&]() {
     if (bitmap->parseHeaders() != BmpReaderError::Ok || !bitmap->is1Bit()) return false;
     const int w = bitmap->getWidth(), h = bitmap->getHeight();
@@ -68,8 +69,8 @@ bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds
     // Original pack backs are native tiles. Newer packs enlarge before
     // dithering so the dots stay one display pixel wide.
     if (backSprite) scale = std::max(1, std::min({6, bounds.width / w, bounds.height / h}));
-    if (w > bounds.width / scale || h > bounds.height / scale || bitmap->getRowBytes() > static_cast<int>(sizeof(raw)))
-      return false;
+    oversized = w > bounds.width / scale || h > bounds.height / scale;
+    if (oversized || bitmap->getRowBytes() > static_cast<int>(sizeof(raw))) return false;
     if (atlas && (w != bounds.width || h != bounds.height)) return false;
     const int left = bounds.x + (backSprite ? 0 : (bounds.width - w * scale) / 2);
     const int top = bounds.y + (bounds.height - h * scale) / (backSprite ? 1 : 2);
@@ -95,13 +96,16 @@ bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds
   const bool ok = stream();
   bitmap.reset();
   file.close();
-  if (!ok) LOG_ERR("PKART", "Invalid or oversized %s", path);
+  if (!ok && !oversized) LOG_ERR("PKART", "Invalid %s", path);
   return ok;
 }
 
 bool PokemonArt::front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale) {
   char path[48];
-  if (drawScaled(renderer, pokemonFrontArtPath(id, scale, path, sizeof(path)), bounds)) return true;
+  // Large species can exceed the arena or import preview at the preferred scale.
+  for (; scale >= 3; --scale) {
+    if (drawScaled(renderer, pokemonFrontArtPath(id, scale, path, sizeof(path)), bounds)) return true;
+  }
   // All original heroes have a 120 by 90 canvas.
   return drawScaled(renderer, pokemonSpeciesArtPath(id, true, path, sizeof(path)), bounds,
                     std::min(bounds.width / 120, bounds.height / 90));

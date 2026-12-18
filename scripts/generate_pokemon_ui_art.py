@@ -6,6 +6,7 @@ Additional sources are numbered fronts/NNN.png, backs/NNN.png and PokeAPI
 items/<slug>.png. Never point --output at the only copy of an SD card.
 """
 import argparse
+import csv
 import re
 from pathlib import Path
 
@@ -103,7 +104,22 @@ def table(refs, ui):
         top.convert("1", dither=Image.Dither.NONE).save(ui / (name + ".bmp"))
 
 
-def generate(source, output):
+def yellow_species():
+    csv_path = Path(__file__).parent / "data/pokemon-kanto-v2.csv"
+    species = {}
+    with csv_path.open(encoding="utf-8", newline="") as rows:
+        for row in csv.DictReader(line for line in rows if not line.startswith("#")):
+            slug = row["name"].lower().translate(str.maketrans("♀♂", "fm", " ’'"))
+            number = int(row["id"])
+            if number in species or slug in species.values():
+                raise ValueError(f"Duplicate Yellow species: {number} {slug}")
+            species[number] = slug
+    if set(species) != set(range(1, 152)):
+        raise ValueError("Expected Kanto species 1..151")
+    return species
+
+
+def generate(source, output, yellow_dir=None):
     refs = source / "refs" if (source / "refs").is_dir() else source
     ui = output / "ui"
     for directory in (ui, output / "backs", output / "items"):
@@ -116,12 +132,19 @@ def generate(source, output):
     bayer(ball, 3, True).save(ui / "pokeball.bmp")
     bayer(ball, 1, True).save(output / "items/poke-ball.bmp")
     for path in (source / "items").glob("*.png"):
+        if path.stem.endswith("-stone") and (output / "items" / (path.stem + ".bmp")).exists():
+            continue
         item = Image.open(path).convert("RGBA")
         item = item.crop(item.getbbox())
         item.thumbnail((32, 32), Image.Resampling.NEAREST)
         canvas = paper((32, 32))
         canvas.paste(bayer(item, 1), ((32 - item.width) // 2, (32 - item.height) // 2))
         canvas.save(output / "items" / (path.stem + ".bmp"))
+    if yellow_dir is not None:
+        for number, slug in yellow_species().items():
+            sprite(output, "fronts", number, yellow_dir / "front" / f"{slug}.png")
+            sprite(output, "backs", number, yellow_dir / "back" / f"{slug}b.png")
+        return
     study = refs.parent / "v7/refs"
     for number, name in ((4, "charmander"), (6, "charizard"), (7, "squirtle"), (16, "pidgey"), (150, "mewtwo")):
         for folder, suffix in (("fronts", ""), ("backs", "b")):
@@ -156,5 +179,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--yellow-dir", type=Path, help="Use all front/ and back/ PNGs from pokeyellow/gfx/pokemon instead of study sprites")
     args = parser.parse_args()
-    generate(args.source, args.output)
+    generate(args.source, args.output, args.yellow_dir)

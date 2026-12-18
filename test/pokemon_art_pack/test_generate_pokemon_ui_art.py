@@ -21,6 +21,12 @@ class UiPackTest(unittest.TestCase):
         self.assertEqual([image.getpixel((x, y)) for y in range(2) for x in range(4)],
                          [0, 255, 255, 255, 255, 0, 255, 255])
 
+    def test_yellow_species(self):
+        species = art.yellow_species()
+        self.assertEqual(set(species), set(range(1, 152)))
+        self.assertEqual([species[n] for n in (1, 29, 32, 83, 122, 151)],
+                         ["bulbasaur", "nidoranf", "nidoranm", "farfetchd", "mr.mime", "mew"])
+
     def test_local_tiles_front_back_and_item(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
@@ -52,3 +58,25 @@ class UiPackTest(unittest.TestCase):
                 self.assertEqual(image.getpixel((120, 40)), 0)  # é at glyph 95
                 self.assertEqual(image.getpixel((24, 52)), 0)  # arrow at 99
             self.assertEqual(hero.read_bytes(), b"legacy")
+
+            yellow = source / "yellow"
+            (yellow / "front").mkdir(parents=True)
+            (yellow / "back").mkdir()
+            for number, slug in art.yellow_species().items():
+                Image.new("L", (number % 7 + 2, 3), 85).save(yellow / "front" / f"{slug}.png")
+                Image.new("L", (4, 5), 170).save(yellow / "back" / f"{slug}b.png")
+            stone = output / "items/fire-stone.bmp"
+            stone.write_bytes(b"legacy")
+            Image.new("L", (4, 4), 85).save(source / "items/fire-stone.png")
+            art.generate(source, output, yellow)
+            self.assertEqual(hero.read_bytes(), b"legacy")
+            self.assertEqual(stone.read_bytes(), b"legacy")
+            self.assertEqual(len(list(output.rglob("*.bmp"))), 151 * 4 + 6 + 4)
+            for number in range(1, 152):
+                for factor in (3, 4, 5):
+                    with Image.open(output / f"ui/{number:03}-{factor}.bmp") as image:
+                        self.assertEqual(image.mode, "1")
+                        self.assertEqual(image.size, ((number % 7 + 2) * factor, 3 * factor))
+                with Image.open(output / f"backs/{number:03}.bmp") as image:
+                    self.assertEqual((image.mode, image.size), ("1", (24, 30)))
+                    self.assertEqual([image.getpixel((x, y)) for y in range(2) for x in range(2)], [0, 255, 255, 255])
