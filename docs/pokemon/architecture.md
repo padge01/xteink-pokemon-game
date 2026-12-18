@@ -1,6 +1,6 @@
 # Pokémon v1 architecture
 
-Slice 0 adds an SD artwork check to the optional X3 firmware. Home → Pokémon opens four starter portraits. Confirm switches between the grid and Charmander’s Pokédex card. Back returns to Home. There is no game state, migration, reading credit or save file in this slice.
+The optional Pokémon build now opens a save preview, starter flow or adventure Hub from Home. See [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the current behavior and SD layout. Earlier sections record the implementation gates and measurements for each slice.
 
 ## Where code belongs
 
@@ -18,7 +18,7 @@ Stock output must stay byte-for-byte unchanged for identical build inputs. The t
 
 ## SD artwork
 
-The two offline generators convert user-supplied art. The packaging tool checks 614 one-bit BMPs and their dimensions. The artwork stays on SD and is never linked into firmware.
+The base pack generators convert user-supplied art. The packaging tool checks 614 one-bit BMPs and their dimensions. The artwork stays on SD and is never linked into firmware.
 
 | Source under `/pokemon/` | Dimensions | Contents |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The two offline generators convert user-supplied art. The packaging tool checks 
 | `pokedex/portrait/NNN.bmp`, `pokedex/landscape/NNN.bmp` | 472 × 708, 288 × 432 | Cards for the current orientation |
 | `items/*.bmp`, `heroes/items/*.bmp` | 32 × 32, 64 × 64 | Five evolution stones |
 
-The check opens one handle per distinct file on entry and closes all five on exit. One in-place decoder keeps the palette off the render stack. Drawing uses the renderer’s reusable scanline buffers and the existing framebuffer. A missing or invalid image clears the partial view and shows the translated SD instruction.
+The original artwork check was replaced in Slice 3A. Screens share one decoder and open one file at a time.
 
 ## Slice gates
 
@@ -190,3 +190,107 @@ bank. Use a write-protected or failing test card to check serial errors and
 retry while powered. Confirm both legacy file hashes remain unchanged.
 Measure free heap, largest free block and task stack margin during sleep
 with a full PC and a paused battle. No EPUB cache reset is needed.
+
+## Slice 3A · Opening flow and adventure Hub
+
+Home launches the Hub through `PokemonHooks`. A 48-byte label holds the
+pending count, refreshed on Home entry and when Pokémon returns. The first
+query can load the service's existing state. Redrawing Home does no Pokémon
+SD work. The line icon is a guarded 24 × 24 launcher symbol. Themes that
+use text menus keep their text layout. Cover Grid adds a tab after Settings
+and retains its existing PSRAM requirement.
+
+The adventure uses portrait coordinates and restores the incoming orientation
+on exit. Its root owns the decoder and tiles for the lifetime of the screens
+above it. It checks the original Charmander hero before offering a save flow.
+Only a game without an active starter requests the read-only legacy preview.
+Continue converts and saves. New Game walks through Oak, the four starters and
+the nickname choice. Back unwinds one choice at a time. Completing a save
+unwinds the opening activities to the Hub. A failed write retries the dirty
+state without rerolling the starter or importing twice.
+
+The Hub shows current route progress, lead HP, basic balls and potions.
+A paused battle takes priority over queued rows. Otherwise each nonempty
+queue gets a separate count above the six permanent choices. The Pokédex
+cycles through caught cards. The remaining rows show a temporary notice
+and leave queues and battles intact.
+
+### Optional SD artwork
+
+Start with a **copy** of the original 614 BMPs. Run the following offline
+with Pillow installed. The output argument is the folder named `pokemon`
+itself. Its contents belong under `/pokemon/` on the card.
+
+```sh
+python scripts/generate_pokemon_ui_art.py --source "$LOCAL_STUDY" --output "$SD_COPY/pokemon"
+```
+
+The study layout uses `refs/{font.data,font_extra.data,charmap.asm,gym,gymblocks,map,prof.oak.data,api-ball}`
+and optional local front and back files in `refs` and `v7/refs`. Numbered
+`fronts/NNN.png`, `backs/NNN.png` and PokeAPI `items/<slug>.png` can supplement
+or override those inputs. No source downloads are performed. The supplied
+study produced 21 additional BMPs including back views 004 and 006 and the
+ball item. The original manifest covers the base pack only.
+
+| Optional path under `/pokemon/` | Use |
+| --- | --- |
+| `ui/font.bmp`, `ui/frame.bmp` | 128 × 56 atlas of 8 × 8 glyphs and a 48 × 8 border strip |
+| `ui/oak.bmp`, `ui/pokeball.bmp`, `ui/table*.bmp` | Welcome and two lab widths |
+| `ui/NNN-{3,4,5}.bmp` | Front views enlarged before Bayer dithering to keep dots one pixel wide |
+| `backs/NNN.bmp`, `items/<slug>.bmp` | Back views and inventory art for later screens |
+
+Each draw closes its file before the next one opens. A packed input row and
+a decoded row occupy 192 bytes in the activity. The glyph and border caches
+use 896 and 48 bytes respectively. The only large image buffer is the
+renderer framebuffer. The legacy pack uses built-in UI fonts, double
+rectangles, Pikachu in the welcome and the four small portraits in the lab.
+Missing optional front variants use the original hero at a fitting integer
+scale. No optional pack, font or character bitmaps are linked into the firmware.
+
+### Slice 3A verification
+
+All 134 selected Debug CTests passed, including 126 Pokémon tests, both
+I18n tests and six language tests. The integration tool now uses production
+cache packing. Its old benchmark flag kept English-identical strings in
+the 64 KiB cache and failed the Bulgarian install. No firmware cache or
+language limits changed.
+
+All five PlatformIO builds passed sequentially. Both stock executables
+had zero Pokémon symbols under `nm -C`. All three stock translation files
+matched `891e0f1d2` byte for byte. The X3 and X4 simulator checks covered
+the Squirtle fixture, new game, all four choices, nickname prompt, Hub,
+queued and paused encounters, cards, the 614-BMP pack and missing pack.
+The X3 keyboard test saved a nickname and checked it after a restart.
+A separate local X4 Classic simulation exercised the PSRAM-only Cover Grid
+tab. The seven other themes launched on the X3 simulator.
+
+Measured on Linux with pioarduino 6.1.19, SDK `f588436f25c2` and the
+6,553,600-byte app slot. All figures are bytes. Headroom uses the final
+image including headers and padding.
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| `pokemon-x3` | 6,243,169 | 77,116 | 6,257,888 | 295,712 |
+
+The product adds 57,186 linked flash bytes and 296 static RAM bytes over
+stock. C3 debug information reports 1,648 bytes for the Hub including its
+1,504-byte UI. The legacy choice, welcome, starter and nickname activities
+add 156, 140, 140 and 144 bytes. The existing keyboard adds 2,096 bytes
+while open. The deepest path therefore holds 4,324 bytes of activity objects
+on the heap. They must survive between frames and return callbacks. This
+excludes allocator overhead, activity strings, the existing Home and service
+state, and transient SD work.
+
+The largest individual stack adjustment in the C3 disassembly of
+the Pokémon activities and components was 224 bytes in the starter screen.
+This excludes callers, nested functions and the SD driver. Free heap and
+task stack margins still require hardware measurements.
+
+On a physical X3 or X4 use a spare card with a copy of the pack. Verify the
+legacy preview and Continue, compare the original save hash, then start from
+a separate empty test save. Cycle all four starters, back out, enter a
+nickname and reopen the game. Check HP, route minutes, caught cards and
+mapped buttons. Repeat with the unmodified legacy pack and with the pack
+removed. Check serial logs for SD errors, free heap, largest block and
+render stack margin. No EPUB cache reset is needed.

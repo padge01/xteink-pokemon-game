@@ -2,8 +2,9 @@
 
 ### Added
 
-- On Pokémon builds, open Pokémon from Home to check the starter sprites and switch to a Pokédex card. Missing artwork shows SD card setup instructions.
-- Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches. The Pokémon screen still shows the artwork check while gameplay is in development.
+- On Pokémon builds, open Pokémon from any supported Home theme to continue a v0.1 save or choose and nickname a starter. The adventure Hub shows reading progress, lead HP, supplies and waiting encounters. Open the Pokédex to browse caught cards.
+- The optional Game Boy Pocket artwork pack adds Oak, the lab table, bitmap lettering and dialogue frames. The original 614-image pack still works. The X3 Pokémon image leaves 295,712 bytes for OTA growth. Stock flash and static RAM usage are unchanged.
+- Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches.
 - Added reading credit, party growth, catching and resumable battle rules for the upcoming Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
 - Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
 
