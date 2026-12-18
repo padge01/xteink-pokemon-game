@@ -12,8 +12,9 @@ void onReaderEnter(const char* path);
 void onReaderExit();
 void onReaderPoll();
 void onReaderPageTurn(bool forward);
-void onReaderFlush();
-void onBeforeSleep();
+bool onReaderFlush();
+bool onBeforeSleep();
+bool flushIfDirty();
 bool tryRenderSleepCard(GfxRenderer& renderer);
 std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input);
 #else
@@ -21,8 +22,9 @@ inline void onReaderEnter(const char*) {}
 inline void onReaderExit() {}
 inline void onReaderPoll() {}
 inline void onReaderPageTurn(bool) {}
-inline void onReaderFlush() {}
-inline void onBeforeSleep() {}
+inline bool onReaderFlush() { return true; }
+inline bool onBeforeSleep() { return true; }
+inline bool flushIfDirty() { return true; }
 inline std::unique_ptr<Activity> createPokemonActivity(GfxRenderer&, MappedInputManager&) { return nullptr; }
 #endif
 }  // namespace PokemonHooks

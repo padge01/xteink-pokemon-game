@@ -1209,7 +1209,9 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
   // Hold the visible page steady from the first sleep indication through reader saves.
   std::optional<RenderLock> lock(std::in_place);
 #if defined(CROSSINK_ENABLE_POKEMON)
-  PokemonHooks::onBeforeSleep();
+  if (!PokemonHooks::onBeforeSleep()) {
+    LOG_ERR("PKMN", "Sleep checkpoint failed before exit; will retry after teardown");
+  }
 #endif
   const bool readerPage = canSnapshotForSleepOverlay();
   const bool allowTimeoutQuickResume = request.allowsTimeoutQuickResume();
@@ -1260,6 +1262,11 @@ bool ActivityManager::goToSleep(SleepRequest request, ChargingBookPreparation* r
   afterReturnOwnerExited = false;
   pendingActivity.reset();
   pendingAction = PendingAction::None;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (!PokemonHooks::flushIfDirty()) {
+    LOG_ERR("PKMN", "Sleep checkpoint retry failed after teardown");
+  }
+#endif
   auto* sleepScreen = sleepActivity.get();
   currentActivity = std::move(sleepActivity);
   const auto canPrepare = [&] {

@@ -103,6 +103,75 @@ TEST_F(PokemonStoreTest, FutureVersionAllowsReadingOlderSaveButBlocksOverwrite) 
   EXPECT_FALSE(write(7));
   EXPECT_EQ(Storage.writes, 2U);
 }
+TEST_F(PokemonStoreTest, OversizedFutureVersionInSlotBIsProtected) {
+  ASSERT_TRUE(write(5));
+  std::vector<uint8_t> future(MAX_SAVE_BYTES + 128, 0xAB);
+  std::memcpy(future.data(), "PKSV", 4);
+  future[4] = 2;
+  future[5] = 0;
+  Storage.files[B] = future;
+
+  PokemonStore reopened;
+  ASSERT_TRUE(reopened.load(*s, seed));
+  EXPECT_EQ(s->bankedMinutes, 5U);
+  EXPECT_EQ(reopened.generation(), 1U);
+  s->bankedMinutes = 6;
+  EXPECT_FALSE(reopened.save(*s, ++seed));
+  EXPECT_EQ(Storage.writes, 1U);
+  EXPECT_EQ(Storage.files.at(B), future);
+}
+TEST_F(PokemonStoreTest, OversizedFutureVersionInBothSlotsRefusesLoadAndOverwrite) {
+  std::vector<uint8_t> future(MAX_SAVE_BYTES + 64, 0xCD);
+  std::memcpy(future.data(), "PKSV", 4);
+  future[4] = 2;
+  future[5] = 0;
+  Storage.files[A] = future;
+  Storage.files[B] = future;
+
+  PokemonStore reopened;
+  EXPECT_FALSE(reopened.load(*s, seed));
+  EXPECT_FALSE(reopened.save(*s, ++seed));
+  EXPECT_EQ(Storage.writes, 0U);
+  EXPECT_EQ(Storage.files.at(A), future);
+  EXPECT_EQ(Storage.files.at(B), future);
+}
+TEST_F(PokemonStoreTest, LegacyInspectionReportsOlderIncompatibleAndReadErrorAndBindsSequence) {
+  std::ifstream file(LEGACY_FIXTURE, std::ios::binary);
+  std::vector<uint8_t> valid(std::istreambuf_iterator<char>(file), {});
+  ASSERT_EQ(valid.size(), 192U);
+
+  // Absent initially.
+  LegacySavePreview p;
+  EXPECT_EQ(store.inspectLegacySave(p), LegacySaveStatus::Absent);
+
+  // Newer incompatible snapshot (>255 stones) with older importable snapshot.
+  auto& a = Storage.files["/.crosspoint/pokemon-a.bin"];
+  a = valid;
+  auto& b = Storage.files["/.crosspoint/pokemon-b.bin"];
+  b = valid;
+  b[8] = b[132] = 5;
+  b[78] = 300 & 0xFF;  // Stone count > 255.
+  b[79] = (300 >> 8) & 0xFF;
+  save::write32(b.data() + 188, save::crc32(b.data(), 188));
+  EXPECT_EQ(store.inspectLegacySave(p), LegacySaveStatus::OlderSnapshotOnly);
+  EXPECT_EQ(p.sequence, 1U);
+
+  // Sequence binding rejects mismatched expected sequence.
+  RandomSource rng{nullptr, [](void*, uint32_t upper) { return upper - 1; }};
+  EXPECT_FALSE(store.importLegacySave(*s, rng, 999));
+  EXPECT_TRUE(store.importLegacySave(*s, rng, 1U));
+
+  // Only incompatible snapshots -> Incompatible.
+  a = b;
+  EXPECT_EQ(store.inspectLegacySave(p), LegacySaveStatus::Incompatible);
+  EXPECT_EQ(p.sequence, 5U);
+
+  // I/O failure -> ReadError (never disguised as Absent).
+  Storage.failRead = true;
+  EXPECT_EQ(store.inspectLegacySave(p), LegacySaveStatus::ReadError);
+  Storage.failRead = false;
+  EXPECT_EQ(Storage.writes, 0U);
+}
 TEST_F(PokemonStoreTest, FailedSyncAndReadCanRetry) {
   ASSERT_TRUE(write(5));
   Storage.failSync = true;

@@ -23,8 +23,9 @@ void onReaderEnter(const char*) { pokemonService().onReaderEnter(millis()); }
 void onReaderExit() { pokemonService().onReaderExit(millis()); }
 void onReaderPoll() { pokemonService().onReaderPoll(millis()); }
 void onReaderPageTurn(bool) { pokemonService().onReaderPageTurn(millis()); }
-void onReaderFlush() { pokemonService().onReaderFlush(millis()); }
-void onBeforeSleep() { pokemonService().onBeforeSleep(millis()); }
+bool onReaderFlush() { return pokemonService().onReaderFlush(millis()); }
+bool onBeforeSleep() { return pokemonService().onBeforeSleep(millis()); }
+bool flushIfDirty() { return pokemonService().flush(); }
 
 bool tryRenderSleepCard(GfxRenderer& renderer) {
   if (!pokemon::PokemonStore::sleepCardEnabled()) return false;

@@ -88,6 +88,23 @@ TEST_F(PokemonServiceTest, FailedFlushRetriesWithoutCreditReplay) {
   ASSERT_TRUE(reboot.hasActiveSave());
   EXPECT_EQ(reboot.state()->readingMinutes, 5U);
 }
+TEST_F(PokemonServiceTest, FailedBeforeSleepRetriesViaFlushWithoutDoubleCredit) {
+  ASSERT_TRUE(service.startNewGame(1));
+  service.onReaderEnter(0);
+  service.onReaderPageTurn(0);
+  Storage.failSync = true;
+  EXPECT_FALSE(service.onBeforeSleep(240000));
+  EXPECT_TRUE(service.dirty());
+  EXPECT_EQ(service.state()->readingMinutes, 4U);
+  Storage.failSync = false;
+  ASSERT_TRUE(service.flush());
+  EXPECT_FALSE(service.dirty());
+  EXPECT_EQ(service.state()->readingMinutes, 4U);
+  EXPECT_EQ(Storage.writes, 3U);
+  PokemonService reboot(2);
+  ASSERT_TRUE(reboot.hasActiveSave());
+  EXPECT_EQ(reboot.state()->readingMinutes, 4U);
+}
 TEST_F(PokemonServiceTest, UnavailableAtEntryRetainsCreditUntilLoad) {
   ASSERT_TRUE(service.startNewGame(4));
   Storage.online = false;

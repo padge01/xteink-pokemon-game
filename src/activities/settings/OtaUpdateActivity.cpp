@@ -60,6 +60,16 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 
   const auto res = updater.checkForUpdate();
   if (res != OtaUpdater::OK) {
+#if defined(CROSSINK_ENABLE_POKEMON)
+    if (res == OtaUpdater::NO_UPDATE) {
+      {
+        RenderLock lock(*this);
+        state = NO_UPDATE;
+      }
+      requestUpdate(true);
+      return;
+    }
+#endif
     LOG_DBG("OTA", "Update check failed: %d", res);
     {
       RenderLock lock(*this);
@@ -88,6 +98,15 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 
 void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  LOG_INF("OTA", "Stock CrossInk OTA disabled for Pokemon firmware");
+  {
+    RenderLock lock(*this);
+    state = NO_UPDATE;
+  }
+  requestUpdate(true);
+  return;
+#endif
   sdFontSystem.releaseLoadedFont(renderer);
 
   if (hasActiveWifiConnection()) {
@@ -184,7 +203,12 @@ void OtaUpdateActivity::render(RenderLock&&) {
         renderer, safe, UI_10_FONT_ID, y,
         (std::to_string(updater.getProcessedSize()) + " / " + std::to_string(updater.getTotalSize())).c_str());
   } else if (state == NO_UPDATE) {
+#if defined(CROSSINK_ENABLE_POKEMON)
+    UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, top, tr(STR_POKEMON_OTA_DISABLED), true,
+                              EpdFontFamily::BOLD);
+#else
     UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, top, tr(STR_NO_UPDATE), true, EpdFontFamily::BOLD);
+#endif
     const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   } else if (state == FAILED) {

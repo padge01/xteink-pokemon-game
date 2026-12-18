@@ -1760,7 +1760,9 @@ bool XtcReaderActivity::saveProgressBeforeRestart() {
   // Silent network-mode restarts skip onExit(); coordinate with the render task.
   RenderLock lock(*this);
 #if defined(CROSSINK_ENABLE_POKEMON)
-  PokemonHooks::onReaderFlush();
+  if (!PokemonHooks::onReaderFlush()) {
+    LOG_ERR("PKMN", "Failed to flush Pokemon save before restart");
+  }
 #endif
   bool saved = checkpointReadingStatsBeforeRestart();
   if (!(flushQueuedProgress())) {

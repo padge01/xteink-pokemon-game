@@ -1,10 +1,23 @@
-#ifdef SIMULATOR
+#if defined(SIMULATOR) || defined(CROSSINK_ENABLE_POKEMON)
 #include "OtaUpdater.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include <Logging.h>
+#endif
 
 bool OtaUpdater::isUpdateNewer() const { return false; }
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
-OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() { return NO_UPDATE; }
-OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, std::atomic<bool>*) { return NO_UPDATE; }
+OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  LOG_INF("OTA", "Stock CrossInk OTA disabled for Pokemon firmware");
+#endif
+  return NO_UPDATE;
+}
+OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback, void*, std::atomic<bool>*) {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  LOG_INF("OTA", "Stock CrossInk OTA install disabled for Pokemon firmware");
+#endif
+  return NO_UPDATE;
+}
 #else
 #include <Arduino.h>
 #include <HalStorage.h>

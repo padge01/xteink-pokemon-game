@@ -23,8 +23,9 @@ class PokemonService {
   const PokemonState* state();
   bool hasActiveSave();
   bool hasLegacySave();
+  LegacySaveStatus inspectLegacySave(LegacySavePreview& preview);
   bool peekLegacySave(LegacySavePreview& preview);
-  bool importLegacySave();
+  bool importLegacySave(uint32_t expectedSequence = 0);
   bool startNewGame(uint16_t starterSpeciesId, const char* nickname = nullptr);
   uint16_t pendingEventCount();
   bool dirty() const { return dirty_ || unapplied_; }

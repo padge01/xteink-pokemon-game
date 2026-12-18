@@ -14,6 +14,16 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ITEMS = ("moon-stone", "fire-stone", "thunder-stone", "water-stone", "leaf-stone")
+FIRMWARE_NAME = "firmware-x3-x4.bin"
+YELLOW_FIXED_ART: dict[Path, tuple[int, int]] = {
+    Path("items/poke-ball.bmp"): (18, 18),
+    Path("ui/font.bmp"): (128, 56),
+    Path("ui/frame.bmp"): (48, 8),
+    Path("ui/oak.bmp"): (336, 336),
+    Path("ui/pokeball.bmp"): (54, 54),
+    Path("ui/table.bmp"): (480, 66),
+    Path("ui/table-small.bmp"): (432, 66),
+}
 VERSION_PATTERN = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]*")
 
 
@@ -27,6 +37,21 @@ def expected_art() -> dict[Path, tuple[int, int]]:
     for item in ITEMS:
         files[Path("items") / f"{item}.bmp"] = (32, 32)
         files[Path("heroes/items") / f"{item}.bmp"] = (64, 64)
+    return files
+
+
+def expected_yellow_art() -> dict[Path, tuple[int, int, int, int]]:
+    """Return (min_w, max_w, min_h, max_h) bounds for all 1,225 Yellow SD-pack BMPs."""
+    files: dict[Path, tuple[int, int, int, int]] = {
+        relative: (w, w, h, h) for relative, (w, h) in expected_art().items()
+    }
+    for species_id in range(1, 152):
+        files[Path("backs") / f"{species_id:03}.bmp"] = (1, 144, 1, 144)
+        for scale in (3, 4, 5):
+            limit = 56 * scale
+            files[Path("ui") / f"{species_id:03}-{scale}.bmp"] = (1, limit, 1, limit)
+    for relative, (w, h) in YELLOW_FIXED_ART.items():
+        files[relative] = (w, w, h, h)
     return files
 
 
@@ -105,20 +130,46 @@ def validate_art(root: Path, allow_extra: bool = False) -> list[dict[str, object
     return assets
 
 
+def _check_bmp_bounds(relative: Path | str, width: int, height: int, bits: int,
+                      bounds: tuple[int, int, int, int]) -> None:
+    min_w, max_w, min_h, max_h = bounds
+    if bits != 1 or not (min_w <= width <= max_w and min_h <= height <= max_h):
+        raise ValueError(f"invalid BMP {relative}: {width}x{height} {bits}bpp")
+
+
+def validate_yellow_art(root: Path, allow_extra: bool = False) -> list[dict[str, object]]:
+    expected_full = expected_yellow_art()
+    actual = {path.relative_to(root) for path in root.rglob("*.bmp")}
+    missing = sorted(set(expected_full) - actual)
+    extra = sorted(actual - set(expected_full))
+    if missing or (extra and not allow_extra):
+        raise ValueError(f"art set mismatch: {len(missing)} missing, {len(extra)} extra")
+    base = expected_art()
+    assets: list[dict[str, object]] = []
+    for relative, bounds in sorted(expected_full.items(), key=lambda item: str(item[0])):
+        path = root / relative
+        width, height, bits = bmp_info(path)
+        _check_bmp_bounds(relative, width, height, bits, bounds)
+        if relative in base:
+            assets.append({"path": f"pokemon/{relative.as_posix()}", "sha256": sha256(path),
+                           "width": width, "height": height, "bits_per_pixel": bits})
+    return assets
+
+
 def build(source: Path, firmware: Path, notice: Path, output: Path) -> Path:
     source = source.resolve()
     firmware = firmware.resolve()
     if not firmware.is_file() or not notice.is_file():
         raise ValueError("firmware or asset notice is missing")
-    assets = validate_art(source, allow_extra=True)
+    assets = validate_yellow_art(source, allow_extra=True)
     if output.exists() and any(output.iterdir()):
         raise ValueError("release output must be empty")
     art_output = output / "pokemon"
-    for relative in expected_art():
+    for relative in expected_yellow_art():
         destination = art_output / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / relative, destination)
-    firmware_output = output / "update.bin"
+    firmware_output = output / FIRMWARE_NAME
     shutil.copy2(firmware, firmware_output)
     shutil.copy2(notice, output / "POKEMON_ASSET_LICENSES.md")
     manifest = {"format": 1, "scope": "original-151", "assets": assets}
@@ -138,8 +189,8 @@ def build(source: Path, firmware: Path, notice: Path, output: Path) -> Path:
 
 
 def verify(output: Path) -> None:
-    validate_art(output / "pokemon")
-    required = (output / "update.bin", output / "POKEMON_ASSET_LICENSES.md",
+    validate_yellow_art(output / "pokemon")
+    required = (output / FIRMWARE_NAME, output / "POKEMON_ASSET_LICENSES.md",
                 output / "SHA256SUMS.txt", output / "pokemon/manifest.json")
     if any(not path.is_file() for path in required):
         raise ValueError("release package is incomplete")
@@ -181,21 +232,21 @@ def build_public_release(source: Path, firmware: Path, notice: Path, version: st
     if not notice.is_file():
         raise ValueError("rights and attribution notice is missing")
 
-    assets = validate_art(source, allow_extra=True)
+    assets = validate_yellow_art(source, allow_extra=True)
     output.mkdir(parents=True, exist_ok=True)
-    firmware_asset = output / f"xteink-pokemon-x3-firmware-v{clean_version}.bin"
-    full_zip = output / f"xteink-pokemon-x3-full-v{clean_version}.zip"
+    firmware_asset = output / FIRMWARE_NAME
+    full_zip = output / f"xteink-pokemon-x3-x4-full-v{clean_version}.zip"
     release_sums = output / "SHA256SUMS.txt"
     shutil.copy2(firmware, firmware_asset)
 
     with tempfile.TemporaryDirectory(prefix="xteink-pokemon-full-") as temporary:
         staging = Path(temporary)
         art_output = staging / "pokemon"
-        for relative in expected_art():
+        for relative in expected_yellow_art():
             destination = art_output / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / relative, destination)
-        shutil.copy2(firmware, staging / "update.bin")
+        shutil.copy2(firmware, staging / FIRMWARE_NAME)
         shutil.copy2(notice, staging / "RIGHTS_AND_ATTRIBUTION.md")
         manifest = {"format": 1, "scope": "original-151", "assets": assets}
         (art_output / "manifest.json").write_text(
@@ -233,14 +284,14 @@ def _bmp_bytes_info(data: bytes) -> tuple[int, int, int]:
 
 
 def verify_archive(archive: Path, firmware: Path, notice: Path) -> None:
-    expected_paths = {
-        f"pokemon/{relative.as_posix()}" for relative in expected_art()
-    }
+    expected_full = expected_yellow_art()
+    expected_base = {f"pokemon/{relative.as_posix()}" for relative in expected_art()}
+    expected_paths = {f"pokemon/{relative.as_posix()}" for relative in expected_full}
     expected_paths.update({
         "pokemon/manifest.json",
         "RIGHTS_AND_ATTRIBUTION.md",
         "SHA256SUMS.txt",
-        "update.bin",
+        FIRMWARE_NAME,
     })
 
     with zipfile.ZipFile(archive) as package:
@@ -257,32 +308,29 @@ def verify_archive(archive: Path, firmware: Path, notice: Path) -> None:
             extra = actual_paths - expected_paths
             raise ValueError(f"archive layout mismatch: {len(missing)} missing, {len(extra)} extra")
 
-        if package.read("update.bin") != firmware.read_bytes():
+        if package.read(FIRMWARE_NAME) != firmware.read_bytes():
             raise ValueError("archive firmware does not match firmware-only asset")
         if package.read("RIGHTS_AND_ATTRIBUTION.md") != notice.read_bytes():
             raise ValueError("archive rights notice does not match repository notice")
 
         manifest = json.loads(package.read("pokemon/manifest.json"))
         manifest_assets = {entry["path"]: entry for entry in manifest.get("assets", [])}
-        if set(manifest_assets) != expected_paths - {
-            "pokemon/manifest.json", "RIGHTS_AND_ATTRIBUTION.md",
-            "SHA256SUMS.txt", "update.bin",
-        }:
-            raise ValueError("archive manifest does not match artwork files")
+        if set(manifest_assets) != expected_base:
+            raise ValueError("archive manifest does not match base artwork files")
 
-        for relative, dimensions in expected_art().items():
+        for relative, bounds in expected_full.items():
             name = f"pokemon/{relative.as_posix()}"
             data = package.read(name)
             width, height, bits = _bmp_bytes_info(data)
-            if (width, height) != dimensions or bits != 1:
-                raise ValueError(f"invalid archived BMP {name}: {width}x{height} {bits}bpp")
-            entry = manifest_assets[name]
-            if entry.get("sha256") != sha256_bytes(data):
-                raise ValueError(f"manifest hash mismatch: {name}")
-            if (entry.get("width"), entry.get("height"), entry.get("bits_per_pixel")) != (
-                width, height, bits
-            ):
-                raise ValueError(f"manifest metadata mismatch: {name}")
+            _check_bmp_bounds(name, width, height, bits, bounds)
+            if name in manifest_assets:
+                entry = manifest_assets[name]
+                if entry.get("sha256") != sha256_bytes(data):
+                    raise ValueError(f"manifest hash mismatch: {name}")
+                if (entry.get("width"), entry.get("height"), entry.get("bits_per_pixel")) != (
+                    width, height, bits
+                ):
+                    raise ValueError(f"manifest metadata mismatch: {name}")
 
         embedded_sums = _parse_checksums(package.read("SHA256SUMS.txt").decode("ascii"))
         checksummed_paths = expected_paths - {"SHA256SUMS.txt"}

@@ -11,8 +11,9 @@ class PokemonStore {
   static bool setSleepCardEnabled(bool enabled);
   bool load(PokemonState& state, uint32_t& rng);
   bool save(const PokemonState& state, uint32_t rng);
+  LegacySaveStatus inspectLegacySave(LegacySavePreview& preview) const;
   bool peekLegacySave(LegacySavePreview& preview) const;
-  bool importLegacySave(PokemonState& state, RandomSource& rng) const;
+  bool importLegacySave(PokemonState& state, RandomSource& rng, uint32_t expectedSequence = 0) const;
   uint32_t generation() const { return slots_[active_].generation; }
 
  private:

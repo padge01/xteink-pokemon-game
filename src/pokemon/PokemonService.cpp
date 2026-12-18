@@ -76,16 +76,22 @@ bool PokemonService::hasLegacySave() {
   LegacySavePreview preview;
   return peekLegacySave(preview);
 }
-bool PokemonService::peekLegacySave(LegacySavePreview& preview) {
-  return ensureLoaded() && !state_->starterSpeciesId && store_.peekLegacySave(preview);
+LegacySaveStatus PokemonService::inspectLegacySave(LegacySavePreview& preview) {
+  if (!ensureLoaded()) return LegacySaveStatus::ReadError;
+  if (state_->starterSpeciesId) return LegacySaveStatus::Absent;
+  return store_.inspectLegacySave(preview);
 }
-bool PokemonService::importLegacySave() {
+bool PokemonService::peekLegacySave(LegacySavePreview& preview) {
+  const auto status = inspectLegacySave(preview);
+  return status == LegacySaveStatus::Ready || status == LegacySaveStatus::OlderSnapshotOnly;
+}
+bool PokemonService::importLegacySave(uint32_t expectedSequence) {
   if (importing_) return flush();
   if (!ensureLoaded() || state_->starterSpeciesId) return false;
   // Keep the live pre-starter bank intact if validation or conversion fails.
   auto rng = random();
   const auto bank = state_->bankedMinutes;
-  if (!store_.importLegacySave(*state_, rng)) return false;
+  if (!store_.importLegacySave(*state_, rng, expectedSequence)) return false;
   battle_.emplace(*state_);
   importing_ = dirty_ = true;
   unapplied_ = bank;

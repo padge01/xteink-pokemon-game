@@ -85,13 +85,25 @@ TEST_F(PokemonLegacyImportTest, PartyOrderBoxAndEvolvedStarter) {
 }
 TEST_F(PokemonLegacyImportTest, CapacityCheckedBeforeConversion) {
   expand(152);
+  EXPECT_EQ(inspectLegacySave(data.data(), data.size(), p), LegacySaveStatus::Ready);
   ASSERT_TRUE(convert());
   EXPECT_EQ(state->box.count, 151);
   state->readingMinutes = 777;
   expand(153);
+  EXPECT_EQ(inspectLegacySave(data.data(), data.size(), p), LegacySaveStatus::Incompatible);
+  EXPECT_EQ(p.sequence, 1U);
   EXPECT_FALSE(peek());
   EXPECT_FALSE(convert());
   EXPECT_EQ(state->readingMinutes, 777U);
+}
+TEST_F(PokemonLegacyImportTest, StoneOverflowReportsIncompatible) {
+  data[78] = 0;
+  data[79] = 1;  // 256 in little-endian.
+  seal();
+  EXPECT_EQ(inspectLegacySave(data.data(), data.size(), p), LegacySaveStatus::Incompatible);
+  EXPECT_EQ(p.sequence, 1U);
+  EXPECT_FALSE(peek());
+  EXPECT_FALSE(convert());
 }
 TEST_F(PokemonLegacyImportTest, InvalidRecordsAndHeaders) {
   const auto clean = data;

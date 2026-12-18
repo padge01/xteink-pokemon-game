@@ -245,16 +245,17 @@ class PokemonIntroActivity final : public Opening {
 
 class PokemonLegacyImportActivity final : public Opening {
   LegacySavePreview preview;
+  LegacySaveStatus status;
 
  public:
   PokemonLegacyImportActivity(GfxRenderer& r, MappedInputManager& input, PokemonGbUi& ui,
-                              const LegacySavePreview& preview)
-      : Opening("PokemonLegacy", r, input, ui, 2), preview(preview) {}
+                              const LegacySavePreview& preview, LegacySaveStatus status)
+      : Opening("PokemonLegacy", r, input, ui, 2), preview(preview), status(status) {}
   void choose() override {
     if (selected)
       open<PokemonIntroActivity>();
     else
-      saved(pokemonService().importLegacySave());
+      saved(pokemonService().importLegacySave(preview.sequence));
   }
   void paint() override {
     ui.header(tr(STR_POKEMON_LEGACY));
@@ -273,15 +274,53 @@ class PokemonLegacyImportActivity final : public Opening {
     ui.cursor(48, y + 41 + 61 * selected);
     ui.text(80, y + 41, tr(STR_POKEMON_CONTINUE));
     ui.text(80, y + 102, tr(STR_POKEMON_NEW));
-    ui.text(ui.w / 2, y + 189, tr(STR_POKEMON_SAFE), 2, Align::Center, ui.w - 32);
+    ui.text(ui.w / 2, y + 189,
+            tr(status == LegacySaveStatus::OlderSnapshotOnly ? STR_POKEMON_LEGACY_OLDER : STR_POKEMON_SAFE), 2,
+            Align::Center, ui.w - 32);
     ui.footer(tr(STR_SELECT), true);
+  }
+};
+
+class PokemonLegacyNoticeActivity final : public Opening {
+  LegacySaveStatus status;
+
+ public:
+  PokemonLegacyNoticeActivity(GfxRenderer& r, MappedInputManager& input, PokemonGbUi& ui, LegacySaveStatus status)
+      : Opening("PokemonLegacyNotice", r, input, ui, 1), status(status) {}
+  void choose() override {
+    if (status == LegacySaveStatus::ReadError) {
+      LegacySavePreview preview;
+      const auto next = pokemonService().inspectLegacySave(preview);
+      if (next == LegacySaveStatus::Ready || next == LegacySaveStatus::OlderSnapshotOnly) {
+        open<PokemonLegacyImportActivity>(preview, next);
+      } else if (next == LegacySaveStatus::Absent) {
+        open<PokemonIntroActivity>();
+      } else {
+        status = next;
+        requestUpdate();
+      }
+      return;
+    }
+    open<PokemonIntroActivity>();
+  }
+  void paint() override {
+    ui.header(tr(STR_POKEMON_LEGACY));
+    const int mid = ui.h / 2;
+    const char* heading =
+        status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_LEGACY_ERROR) : tr(STR_POKEMON_LEGACY_INCOMPATIBLE);
+    ui.text(ui.w / 2, mid - 24, heading, 2, Align::Center, ui.w - 32);
+    ui.text(ui.w / 2, mid + 24, tr(STR_POKEMON_SAFE), 2, Align::Center, ui.w - 32);
+    ui.footer(tr(status == LegacySaveStatus::ReadError ? STR_POKEMON_RETRY : STR_POKEMON_NEW), true);
   }
 };
 }  // namespace
 std::unique_ptr<Activity> openingActivity(GfxRenderer& r, MappedInputManager& input, PokemonGbUi& ui) {
   LegacySavePreview preview;
-  if (pokemonService().peekLegacySave(preview))
-    return makeUniqueNoThrow<PokemonLegacyImportActivity>(r, input, ui, preview);
+  const auto status = pokemonService().inspectLegacySave(preview);
+  if (status == LegacySaveStatus::Ready || status == LegacySaveStatus::OlderSnapshotOnly)
+    return makeUniqueNoThrow<PokemonLegacyImportActivity>(r, input, ui, preview, status);
+  if (status == LegacySaveStatus::Incompatible || status == LegacySaveStatus::ReadError)
+    return makeUniqueNoThrow<PokemonLegacyNoticeActivity>(r, input, ui, status);
   return makeUniqueNoThrow<PokemonIntroActivity>(r, input, ui);
 }
 }  // namespace pokemon
