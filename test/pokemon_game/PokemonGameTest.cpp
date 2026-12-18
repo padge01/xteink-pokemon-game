@@ -104,6 +104,76 @@ TEST(PokemonGame, RouteGuaranteesAndHourlyStonePreference) {
   EXPECT_EQ(s.trainerCount, 2);
   EXPECT_EQ(s.map.steps, 1);
 }
+struct SupplyTally {
+  int poke, great, ultra, potion, super, hyper, restore;
+};
+// Every percentile once, so the tallies are the exact tier weights.
+SupplyTally trailTally(uint8_t wins) {
+  SupplyTally total{};
+  for (uint32_t roll = 0; roll < 100; ++roll) {
+    auto state = std::make_unique<PokemonState>();
+    auto& s = *state;
+    EXPECT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = wins;
+    s.bag = {};
+    s.readingMinutes = 59;
+    RandomSource rng{&roll, [](void* context, uint32_t n) -> uint32_t {
+                       return n == 100 ? *static_cast<uint32_t*>(context) : n == 10 ? 9 : 0;
+                     }};
+    EXPECT_TRUE(applyCreditedMinutes(s, 1, rng));
+    const auto& b = s.bag;
+    EXPECT_EQ(b[BagItem::PokeBall] + b[BagItem::GreatBall] + b[BagItem::UltraBall], 1);
+    EXPECT_EQ(b[BagItem::Potion] + b[BagItem::SuperPotion] + b[BagItem::HyperPotion] + b[BagItem::FullRestore], 1);
+    total.poke += b[BagItem::PokeBall];
+    total.great += b[BagItem::GreatBall];
+    total.ultra += b[BagItem::UltraBall];
+    total.potion += b[BagItem::Potion];
+    total.super += b[BagItem::SuperPotion];
+    total.hyper += b[BagItem::HyperPotion];
+    total.restore += b[BagItem::FullRestore];
+  }
+  return total;
+}
+TEST(PokemonGame, TrailSuppliesFollowBadges) {
+  for (int wins = 0; wins <= GYM_COUNT; ++wins) {
+    const SupplyTally want = wins < 3   ? SupplyTally{100, 0, 0, 100, 0, 0, 0}
+                             : wins < 6 ? SupplyTally{50, 50, 0, 40, 60, 0, 0}
+                             : wins < 8 ? SupplyTally{20, 45, 35, 0, 40, 45, 15}
+                                        : SupplyTally{0, 40, 60, 0, 15, 40, 45};
+    const auto got = trailTally(wins);
+    EXPECT_EQ(got.poke, want.poke) << wins;
+    EXPECT_EQ(got.great, want.great) << wins;
+    EXPECT_EQ(got.ultra, want.ultra) << wins;
+    EXPECT_EQ(got.potion, want.potion) << wins;
+    EXPECT_EQ(got.super, want.super) << wins;
+    EXPECT_EQ(got.hyper, want.hyper) << wins;
+    EXPECT_EQ(got.restore, want.restore) << wins;
+  }
+}
+TEST(PokemonGame, TrailSuppliesKeepHourlyCadencePityAndCap) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+  s.battleProgress = 8;
+  s.bag = {};
+  s.bag[BagItem::UltraBall] = s.bag[BagItem::FullRestore] = 98;
+  applyCreditedMinutes(s, 59, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 98);
+  applyCreditedMinutes(s, 1, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
+  EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+  applyCreditedMinutes(s, 60, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
+  EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+  // Nine dry hours guarantee the tenth item without touching balls or medicine.
+  s.bag = {};
+  s.stoneMisses = 0;
+  applyCreditedMinutes(s, 9 * 60, high);
+  EXPECT_EQ(s.stoneMisses, 9);
+  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+  applyCreditedMinutes(s, 60, high);
+  EXPECT_EQ(s.stoneMisses, 0);
+  EXPECT_EQ(s.bag.counts[6], 1);
+}
 TEST(PokemonGame, TownOnlyRollsWildAndProtectsUncaughtQueue) {
   PokemonState s;
   startNewGame(s, 1, low);
@@ -201,6 +271,36 @@ TEST(PokemonGame, ManagePartyWithoutStrandingPlayer) {
   EXPECT_FALSE(deposit(s, 1));
   s.party.count = PARTY_SIZE;
   EXPECT_FALSE(withdraw(s, 0));
+}
+TEST(PokemonGame, ReleaseFromBoxKeepsPokedexAndOrder) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_FALSE(releaseFromBox(s, 0));
+  const uint16_t ids[] = {19, 25, 133};
+  for (uint16_t id : ids) {
+    ASSERT_TRUE(createRecord(s.box.members[s.box.count++], id, 9, low));
+    markSpecies(s.seen, id);
+    markSpecies(s.caught, id);
+  }
+  const auto seen = s.seen, caught = s.caught;
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(releaseFromBox(s, 1));
+  EXPECT_EQ(s.box.count, 3);
+  s.savedBattle.kind = BattleKind::None;
+  EXPECT_FALSE(releaseFromBox(s, 3));
+  EXPECT_FALSE(releaseFromBox(s, UINT8_MAX));
+  ASSERT_TRUE(releaseFromBox(s, 1));
+  ASSERT_EQ(s.box.count, 2);
+  EXPECT_EQ(s.box.members[0].speciesId, 19);
+  EXPECT_EQ(s.box.members[1].speciesId, 133);
+  EXPECT_EQ(s.box.members[2].speciesId, 0);
+  EXPECT_EQ(s.party.count, 1);
+  EXPECT_EQ(s.seen, seen);
+  EXPECT_EQ(s.caught, caught);
+  ASSERT_TRUE(releaseFromBox(s, 1));
+  ASSERT_TRUE(releaseFromBox(s, 0));
+  EXPECT_FALSE(releaseFromBox(s, 0));
 }
 TEST(PokemonGame, MedicineOutsideBattle) {
   auto state = std::make_unique<PokemonState>();

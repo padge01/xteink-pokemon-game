@@ -83,12 +83,40 @@ uint8_t neededStones(const PokemonState& s) {
   return mask;
 }
 
+struct SupplyChance {
+  BagItem item;
+  uint8_t percent;
+};
+// Each row adds up to 100. Rows follow supplyTier().
+constexpr SupplyChance TRAIL_BALLS[][3] = {
+    {{BagItem::PokeBall, 100}},
+    {{BagItem::GreatBall, 50}, {BagItem::PokeBall, 50}},
+    {{BagItem::UltraBall, 35}, {BagItem::GreatBall, 45}, {BagItem::PokeBall, 20}},
+    {{BagItem::UltraBall, 60}, {BagItem::GreatBall, 40}},
+};
+constexpr SupplyChance TRAIL_MEDICINE[][3] = {
+    {{BagItem::Potion, 100}},
+    {{BagItem::SuperPotion, 60}, {BagItem::Potion, 40}},
+    {{BagItem::HyperPotion, 45}, {BagItem::SuperPotion, 40}, {BagItem::FullRestore, 15}},
+    {{BagItem::FullRestore, 45}, {BagItem::HyperPotion, 40}, {BagItem::SuperPotion, 15}},
+};
+
+uint8_t supplyTier(uint8_t wins) { return wins >= 8 ? 3 : wins >= 6 ? 2 : wins >= 3 ? 1 : 0; }
+
+void addSupply(PokemonBag& bag, const SupplyChance (&row)[3], const RandomSource& rng) {
+  uint8_t choice = 0;
+  // The first tier has nothing to choose between, so it makes no extra draw.
+  if (row[0].percent < 100) {
+    auto roll = rng.below(rng.context, 100);
+    while (choice < 2 && roll >= row[choice].percent) roll -= row[choice++].percent;
+  }
+  addToBag(bag, static_cast<uint8_t>(row[choice].item));
+}
+
 void trailItems(PokemonState& s, const RandomSource& rng) {
-  auto add = [](uint8_t& count) {
-    if (count < 99) ++count;
-  };
-  if (rng.below(rng.context, 5) < 3) add(s.bag[BagItem::PokeBall]);
-  if (rng.below(rng.context, 5) < 2) add(s.bag[BagItem::Potion]);
+  const uint8_t tier = supplyTier(s.battleProgress);
+  if (rng.below(rng.context, 5) < 3) addSupply(s.bag, TRAIL_BALLS[tier], rng);
+  if (rng.below(rng.context, 5) < 2) addSupply(s.bag, TRAIL_MEDICINE[tier], rng);
   if (s.stoneMisses < 9 && rng.below(rng.context, 10) != 0) {
     ++s.stoneMisses;
     return;
@@ -102,10 +130,15 @@ void trailItems(PokemonState& s, const RandomSource& rng) {
     for (uint8_t id = 1; id <= 6; ++id)
       if ((mask & (1U << id)) && rng.below(rng.context, ++count) == 0) choice = id;
   }
-  add(s.bag.counts[choice]);
+  addToBag(s.bag, choice);
 }
 
 }  // namespace
+
+void addToBag(PokemonBag& bag, uint8_t itemId, uint8_t amount) {
+  auto& count = bag.counts[itemId];
+  if (count < BAG_ITEM_LIMIT) count = std::min<int>(BAG_ITEM_LIMIT, count + amount);
+}
 
 uint16_t recordMaxHp(const PokemonRecord& p) {
   const auto* stats = baseStatsFor(p.speciesId);
@@ -322,6 +355,9 @@ bool swapPartyWithBox(PokemonState& s, uint8_t slot, uint8_t boxSlot) {
   if (!s.box.members[boxSlot].hp && !ableWithout(s.party, slot)) return false;
   std::swap(s.party.members[slot], s.box.members[boxSlot]);
   return true;
+}
+bool releaseFromBox(PokemonState& s, uint8_t slot) {
+  return !battling(s) && removeAt(s.box.members, s.box.count, slot);
 }
 bool dismissWildEncounter(PokemonState& s, uint8_t slot) { return removeAt(s.wild, s.wildCount, slot); }
 bool dismissRoadTrainer(PokemonState& s, uint8_t slot) { return removeAt(s.trainers, s.trainerCount, slot); }

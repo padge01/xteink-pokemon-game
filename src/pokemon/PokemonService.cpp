@@ -158,6 +158,9 @@ bool PokemonService::heal(BagItem item, uint8_t slot) {
 bool PokemonService::swapPartyWithBox(uint8_t slot, uint8_t box) {
   return ensureLoaded() && changed(pokemon::swapPartyWithBox(*state_, slot, box));
 }
+bool PokemonService::releaseFromBox(uint8_t slot) {
+  return ensureLoaded() && changed(pokemon::releaseFromBox(*state_, slot));
+}
 bool PokemonService::evolvePokemon(uint8_t slot, EvolutionItem item) {
   return ensureLoaded() && changed(pokemon::evolvePokemon(*state_, slot, item));
 }

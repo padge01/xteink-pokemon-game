@@ -39,6 +39,31 @@ void recover(PokemonState& s) {
   bool arrived = false;
   flyToMapArea(s.map, town, s.battleProgress, arrived);
 }
+
+struct Supply {
+  BagItem item;
+  uint8_t count;
+};
+struct VictorySupplies {
+  uint8_t lastGym;
+  Supply items[3];
+};
+constexpr VictorySupplies VICTORY_SUPPLIES[] = {
+    {2, {{BagItem::PokeBall, 3}, {BagItem::Potion, 2}}},
+    {3, {{BagItem::PokeBall, 3}, {BagItem::SuperPotion, 2}}},
+    {6, {{BagItem::GreatBall, 3}, {BagItem::SuperPotion, 2}}},
+    {8, {{BagItem::UltraBall, 3}, {BagItem::HyperPotion, 2}, {BagItem::FullRestore, 1}}},
+    {CHAMPION_GYM_INDEX, {{BagItem::UltraBall, 2}, {BagItem::FullRestore, 2}}},
+};
+
+void awardSupplies(PokemonBag& bag, uint8_t gym) {
+  for (const auto& prize : VICTORY_SUPPLIES) {
+    if (gym > prize.lastGym) continue;
+    for (const auto& supply : prize.items)
+      if (supply.count) addToBag(bag, static_cast<uint8_t>(supply.item), supply.count);
+    return;
+  }
+}
 }  // namespace
 
 uint16_t victoryShare(uint8_t foeLevel, uint8_t fighterLevel, bool trainer, uint8_t participants) {
@@ -197,6 +222,7 @@ BattleStep PokemonBattleSession::finish(BattlePhase result, const BattleTurnResu
   if (result == BattlePhase::Lost) recover(s);
   if (result == BattlePhase::Won && b.kind == BattleKind::League) {
     s.battleProgress = std::max(s.battleProgress, b.gymIndex);
+    awardSupplies(s.bag, b.gymIndex);
     if (b.gymIndex >= MAP_LEAGUE_GYM_INDEX) {
       s.gauntletRound = b.gymIndex == CHAMPION_GYM_INDEX ? 0 : s.gauntletRound + 1;
     } else if (applyBankedStepsAfterGymWin(s.map, s.battleProgress).arrivedInTown)

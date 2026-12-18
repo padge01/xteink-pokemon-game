@@ -176,6 +176,43 @@ TEST_F(PokemonServiceTest, PauseReopenResumeAndForfeit) {
   EXPECT_FALSE(again.resumeBattle());
   EXPECT_TRUE(again.toggleCamp());
 }
+TEST_F(PokemonServiceTest, ReleaseFromBoxPersistsAndWaitsForPausedBattle) {
+  EXPECT_FALSE(service.releaseFromBox(0));
+  PokemonStore store;
+  auto state = makeUniqueNoThrow<PokemonState>();
+  ASSERT_TRUE(state);
+  uint32_t seed = 7;
+  ASSERT_TRUE(store.load(*state, seed));
+  RandomSource rng{nullptr, [](void*, uint32_t) { return 0U; }};
+  ASSERT_TRUE(startNewGame(*state, 25, rng));
+  for (uint16_t id : {19, 133}) {
+    ASSERT_TRUE(createRecord(state->box.members[state->box.count++], id, 8, rng));
+    markSpecies(state->seen, id);
+    markSpecies(state->caught, id);
+  }
+  state->wild[0] = {16, 4, Gender::Male};
+  state->wildCount = 1;
+  ASSERT_TRUE(store.save(*state, seed));
+
+  PokemonService game(3);
+  ASSERT_TRUE(game.startWild(0));
+  ASSERT_TRUE(game.pauseBattle());
+  EXPECT_FALSE(game.releaseFromBox(0));
+  ASSERT_TRUE(game.forfeitBattle());
+  ASSERT_TRUE(game.flush());
+  EXPECT_FALSE(game.releaseFromBox(2));
+  EXPECT_FALSE(game.dirty());
+  ASSERT_TRUE(game.releaseFromBox(0));
+  EXPECT_TRUE(game.dirty());
+  ASSERT_TRUE(game.flush());
+
+  PokemonService reboot(4);
+  ASSERT_TRUE(reboot.hasActiveSave());
+  ASSERT_EQ(reboot.state()->box.count, 1);
+  EXPECT_EQ(reboot.state()->box.members[0].speciesId, 133);
+  EXPECT_TRUE(isSpeciesMarked(reboot.state()->seen, 19));
+  EXPECT_TRUE(isSpeciesMarked(reboot.state()->caught, 19));
+}
 TEST_F(PokemonServiceTest, BadgeCountsActionableChoicesAndBothQueues) {
   PokemonStore store;
   auto state = makeUniqueNoThrow<PokemonState>();

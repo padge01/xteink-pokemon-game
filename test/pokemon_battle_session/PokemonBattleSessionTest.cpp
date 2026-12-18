@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include "PokemonBattleSession.h"
 #include "PokemonGame.h"
 namespace {
@@ -134,6 +136,81 @@ TEST_F(PokemonBattleSessionTest, AllGymsAndGauntletWithFirstWinAndRematchLevels)
       EXPECT_EQ(s.gauntletRound, gym >= 9 && gym < 13 ? gym - 8 : 0);
     }
   }
+}
+TEST_F(PokemonBattleSessionTest, LeagueVictorySuppliesAndCap) {
+  const auto supplies = [](uint8_t gym) {
+    PokemonBag bag{};
+    if (gym <= 3) {
+      bag[BagItem::PokeBall] = 3;
+      bag[gym == 3 ? BagItem::SuperPotion : BagItem::Potion] = 2;
+    } else if (gym <= 6) {
+      bag[BagItem::GreatBall] = 3;
+      bag[BagItem::SuperPotion] = 2;
+    } else if (gym <= 8) {
+      bag[BagItem::UltraBall] = 3;
+      bag[BagItem::HyperPotion] = 2;
+      bag[BagItem::FullRestore] = 1;
+    } else
+      bag[BagItem::UltraBall] = bag[BagItem::FullRestore] = 2;
+    return bag.counts;
+  };
+  // Rematches pay the same supplies as the first win.
+  for (int pass = 0; pass < 2; ++pass) {
+    for (uint8_t gym = 1; gym <= GYM_COUNT; ++gym) {
+      uint8_t area = 0;
+      while (kantoArea(area)->gymIndex != std::min<uint8_t>(gym, 9)) ++area;
+      s.map = {area, area};
+      s.bag = {};
+      ASSERT_TRUE(session.startLeague(gym));
+      winTeam();
+      EXPECT_EQ(s.bag.counts, supplies(gym)) << int(gym);
+    }
+  }
+  s.map = {25, 25};
+  s.bag[BagItem::UltraBall] = 98;
+  s.bag[BagItem::FullRestore] = 99;
+  ASSERT_TRUE(session.startLeague(9));
+  winTeam();
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
+  EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+}
+TEST_F(PokemonBattleSessionTest, OnlyLeagueWinsPaySupplies) {
+  s.bag = {};
+  ASSERT_TRUE(wild());
+  winTeam();
+  s.trainers[0] = {17, TrainerClass::Youngster, 42};
+  s.trainerCount = 1;
+  ASSERT_TRUE(session.startRoadTrainer(0));
+  winTeam();
+  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+  s.map = {5, 5};
+  ASSERT_TRUE(session.startLeague(1));
+  b.player.currentHp = lead.hp = 1;
+  b.opponent.moves = {};
+  b.opponent.moves[0] = {98, 1};
+  ASSERT_EQ(session.useMove(0, low).phase, BattlePhase::Lost);
+  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+}
+TEST_F(PokemonBattleSessionTest, ReleasingFromFullBoxAllowsCatchingAgain) {
+  s.party.members.fill(lead);
+  s.party.count = PARTY_SIZE;
+  s.box.members.fill(lead);
+  s.box.count = BOX_SIZE;
+  markSpecies(s.caught, 150);
+  ASSERT_TRUE(wild(25, 5));
+  EXPECT_FALSE(session.throwBall(BagItem::PokeBall, low).accepted);
+  ASSERT_TRUE(session.pause());
+  EXPECT_FALSE(releaseFromBox(s, 0));
+  EXPECT_EQ(s.box.count, BOX_SIZE);
+  ASSERT_TRUE(session.resume());
+  ASSERT_EQ(session.run(low).phase, BattlePhase::Fled);
+  EXPECT_FALSE(releaseFromBox(s, BOX_SIZE));
+  ASSERT_TRUE(releaseFromBox(s, BOX_SIZE - 1));
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 150));
+  ASSERT_TRUE(wild(25, 5));
+  ASSERT_EQ(session.throwBall(BagItem::PokeBall, low).phase, BattlePhase::Caught);
+  EXPECT_EQ(s.box.count, BOX_SIZE);
+  EXPECT_EQ(s.box.members[BOX_SIZE - 1].speciesId, 25);
 }
 TEST_F(PokemonBattleSessionTest, GymWinReleasesBank) {
   applyCreditedMinutes(s, 420, low);
