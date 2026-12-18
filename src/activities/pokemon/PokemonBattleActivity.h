@@ -1,0 +1,45 @@
+#pragma once
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "PokemonScreen.h"
+namespace pokemon {
+class PokemonBattleActivity final : public PokemonScreen {
+  enum class View { Queue, Resume, ConfirmForfeit, Menu, Moves, Items, Switch, Result } view = View::Queue;
+  BattleKind kind;
+  uint8_t gym;
+  const SavedBattle& battle;
+  Inventory items;
+  BattlePhase phase = BattlePhase::Inactive;
+  bool active = false;
+  int moveCount = 0;
+  uint8_t slots[BATTLE_MOVE_SLOTS]{};
+  uint16_t foe = 0;
+  char lines[5][40]{};
+  int count() const override;
+  void back() override;
+  void begin();
+  void command();
+  void act();
+  void selectMoves();
+  void arena(int top);
+  void commands(int top);
+  void picker();
+  void result();
+  void summary(int x, int top, int width);
+  void describe(int line, const BattleActionResult& action, const std::array<BattleMoveSlot, BATTLE_MOVE_SLOTS>& moves,
+                bool enemy);
+  void show(View next) {
+    view = next;
+    selected = 0;
+  }
+  void choose() override;
+  void paint() override;
+
+ public:
+  PokemonBattleActivity(GfxRenderer& r, MappedInputManager& input, PokemonGbUi& u, const PokemonState& s,
+                        BattleKind source, uint8_t index = 0)
+      : PokemonScreen("PokemonBattle", r, input, u, s), kind(source), gym(index), battle(s.savedBattle) {}
+  void onEnter() override;
+  void onExit() override;
+};
+}  // namespace pokemon
+#endif
