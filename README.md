@@ -125,6 +125,9 @@ Start with the [User Guide](./docs/user-guide.md), or see [Plugins](./docs/sd-pl
 for installing and using extensions. Plugin authors can use the separate
 [Plugin Development Guide](./docs/development/plugin-development.md).
 
+The optional Pokémon build for X3 and X4 turns reading time into a Kanto adventure.
+See the [Pokémon player guide](./docs/pokemon/README.md) to install and play it.
+
 ---
 
 ## Development quick start

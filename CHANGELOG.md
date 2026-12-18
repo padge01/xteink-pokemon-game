@@ -4,16 +4,25 @@
 
 - On Pokémon builds, challenge wild Pokémon and trainers, catch Pokémon, pause and resume battles, earn badges and return for stronger rematches after the League.
 - Fly and camp on the Kanto map, change your lead, learn moves, use medicine and evolution items, and move Pokémon between your party and the PC.
-- On Pokémon builds, open Pokémon from any supported Home theme to continue a v0.1 save or choose and nickname a starter. The adventure Hub shows reading progress, lead HP, supplies and waiting encounters. Open the Pokédex to browse caught cards.
+- On Pokémon builds, open Pokémon from any supported Home theme to continue a v0.1 save or choose and nickname a starter. The adventure Hub shows reading progress, lead HP, supplies and waiting encounters. Open the Pokédex to browse all 151 species.
 - The optional SD pack includes Pokémon Yellow front and back views for all 151 species, Oak, the lab table, bitmap lettering and dialogue frames. All 614 original images still work.
 - Turn on Sleep Card in the Pokémon Hub to show your lead, location, badges and Pokédex count on the sleeping reader. Quick Resume keeps your reading page.
+- Release Pokémon from the PC Box to make room for new catches. The game asks first, and your Pokédex keeps the entry.
+- Browse a paged Pokédex list that marks the species you've caught and seen. Select a caught species to open its card. The side buttons jump a page.
+- See HP, status, Attack, Defense, Speed, Special and the XP needed for the next level on a Pokémon's summary.
+- Choose which party member to heal when you use medicine in battle.
+- Find Great Balls, Ultra Balls and stronger medicine as you earn badges. Gym and League wins also pay supplies, including in rematches.
+- Added a [Pokémon player guide](docs/pokemon/README.md) covering installation, v0.1 saves, reading credit and controls.
 - Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches.
 - Added reading credit, party growth, catching and resumable battle rules for the Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
 - Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
 
 ### Changed
 
-- The universal X3/X4 Pokémon build uses 6,297,415 bytes of linked flash and 77,396 bytes of static RAM. Its 6,312,144-byte image leaves 241,456 bytes in the OTA slot. Stock flash and static RAM usage are unchanged.
+- The Hub counts every kind of ball and medicine in your supplies.
+- Nicknames appear in the PC Box and when you open a Pokémon, with the species name below.
+- After a catch, see whether the Pokémon joined your party or went to the PC Box. When a trainer has another Pokémon, the battle summary names it if there's room.
+- The universal X3/X4 Pokémon build uses 6,302,415 bytes of linked flash and 77,428 bytes of static RAM. Its 6,317,136-byte image leaves 236,464 bytes in the OTA slot. Stock flash and static RAM usage are unchanged.
 
 ### Fixed
 

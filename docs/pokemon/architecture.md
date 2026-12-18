@@ -1,6 +1,6 @@
 # Pokémon v1 architecture
 
-The optional build opens the adventure from Home. See [Slice 4](#slice-4--yellow-pack-and-sleep-card) for the complete SD pack, sleep card and release checks. See [Slice 3B](#slice-3b--gameplay-and-collection) for battles, travel and collection management and [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the opening flow and SD layout. Earlier sections record the implementation gates and measurements for each slice.
+The optional build opens the adventure from Home. Players should start with the [player guide](README.md). See [Player readiness](#player-readiness) for supplies, releasing Pokémon, the Pokédex index and the latest measurements. See [Slice 4](#slice-4--yellow-pack-and-sleep-card) for the complete SD pack, sleep card and release checks. See [Slice 3B](#slice-3b--gameplay-and-collection) for battles, travel and collection management and [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the opening flow and SD layout. Earlier sections record the implementation gates and measurements for each slice.
 
 ## Where code belongs
 
@@ -522,3 +522,86 @@ hardware. No EPUB cache reset is needed.
    with missing art. Check recovery after restoring the card. Inspect serial
    logs for I/O errors or restarts and measure free heap, largest free block
    and main and render task stack margins during sleep, saving and battle.
+
+## Player readiness
+
+### Rules
+
+- `trailItems` keeps the hourly ball (3/5) and medicine (2/5) rolls and the
+  stone pity counter. `battleProgress` selects the tier at 0, 3, 6 and 8 wins.
+  Tiers with a choice draw one extra percentile. The first tier draws nothing
+  extra, so early saves keep their random sequence.
+- `PokemonBattleSession::finish` pays supplies for each League-kind win,
+  rematches included. Road and wild wins pay nothing. `addToBag` stops at
+  99 and leaves a larger imported count alone.
+- `releaseFromBox` is refused during a saved battle. It closes the gap in the
+  PC and leaves `seen` and `caught` unchanged. A full party and PC would
+  otherwise block every later catch. `PKSV` v1 is unchanged.
+
+### Screens
+
+- The PC list opens a Pokémon's details, then Withdraw or Swap, and Release.
+  Release asks again and starts on NO.
+- `PokemonScreen::profile` draws the portrait, names, number, level and types
+  for Party and PC. Summary adds HP, status, stats and XP. Stats come from
+  `battleWorkingStat` with the record's IVs. They leave out badge boosts and
+  battle stages.
+- `PokemonPokedexActivity` replaces the Hub's card cycler. The index reads no
+  artwork, so each step redraws text. It holds 12 species per page. The front
+  buttons step by one and the side buttons jump a page through
+  `PokemonScreen::pageStep`. Numbers use `No.001` because the pack's font has
+  no `#` glyph.
+- Battle medicine opens the party on the active fighter. The catch result
+  compares the party size before and after the throw. `NEXT: <species>` uses
+  a free summary line and yields to a level-up or the hit's effect.
+
+### Player readiness verification
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `4eefdc6c27` default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Player readiness default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Player readiness pokemon-x3 | 6,302,415 | 77,428 | 6,317,136 | 236,464 |
+
+The product build grew by 5,000 bytes of flash and 32 bytes of static RAM
+over Slice 4. Twenty-four of those bytes are the larger translation table.
+The largest changed screen frames are 208 bytes (`PokemonBoxActivity::paint`,
+`PokemonBattleActivity::arena` and `PokemonHubActivity::journey`). The Pokédex
+uses 160. These are single-function frames from the C3 disassembly, not
+whole-task high-water marks.
+
+Both stock executables had zero Pokémon symbols under `nm -C`. Their three
+generated translation files matched `4eefdc6c27` byte for byte with
+`--strip-unused`, the option PlatformIO uses.
+
+The full native suite ran 2,947 tests. All 138 Pokémon tests passed. The other
+results matched `f49cb88d0`: 19 upstream tests failed or were not built on
+this GCC 16 host, and 11 were skipped. The smoke commands from Slice 4 passed
+on `simulator` and `pokemon-simulator-X3` with all three option sets.
+
+Static analysis reported no medium or high defects:
+
+```sh
+pio check -e pokemon-x3 --fail-on-defect medium --fail-on-defect high
+```
+
+On Arch Linux the packaged cppcheck needs `libpcre.so.3`. Put a symlink to
+`/usr/lib/libpcre.so.1` with that name in a temporary directory and set
+`LD_LIBRARY_PATH` for the command.
+
+Scripted X3 and X4 simulator runs covered each new screen, including 32-byte
+nicknames, level 100, empty HP, a full party and supply counts in the hundreds.
+
+### Player readiness hardware checks
+
+Add these to the [physical checklist](#physical-x3-and-x4-checklist). Use a
+copy of a save. No cache reset is needed.
+
+1. Fill the party, catch a Pokémon and check that the result says it went to
+   the PC. Release it, restart and confirm it's gone but still marked in the
+   Pokédex.
+2. Step and page through the Pokédex. Check for ghosting, then open a card,
+   cycle and go Back to the same species.
+3. In a trainer battle, heal a benched Pokémon and confirm its HP after a
+   pause and restart. Knock out the first foe and check the `NEXT:` line.
+4. Beat a Gym Leader and compare the bag before and after.

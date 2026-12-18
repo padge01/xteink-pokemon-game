@@ -18,7 +18,7 @@ class PokemonGbUi {
 
  public:
   explicit PokemonGbUi(GfxRenderer& renderer, MappedInputManager* mapped = nullptr) : r(renderer), input(mapped) {}
-  PokemonArt art;
+  PokemonArt art{};
   int w = 0, h = 0;
   void load();
   void header(const char* title);

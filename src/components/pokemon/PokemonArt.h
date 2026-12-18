@@ -16,7 +16,7 @@ class PokemonArt {
   std::optional<Bitmap> bitmap;
 
   // Shared 2-bpp decoded and padded source scanlines, including the wide lab table.
-  uint8_t decoded[128], raw[64];
+  uint8_t decoded[128]{}, raw[64]{};
   bool read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas,
             bool backSprite = false);
 
