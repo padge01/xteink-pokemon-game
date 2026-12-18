@@ -5,14 +5,14 @@ Slice 0 adds an SD artwork check to the optional X3 firmware. Home → Pokémon 
 ## Where code belongs
 
 1. **Rules and data in `lib/Pokemon/`**. Keep the rules deterministic and host-testable. Pass in elapsed time, input events and randomness explicitly. Keep rendering, SD access, Arduino and CrossInk settings out of this library. Slice 0 defines just the species limit and evolution-item IDs needed by the art paths.
-2. **Integration and persistence in `src/pokemon/`**. `PokemonHooks.h` is the only entry point from CrossInk. The future service will own the active session and apply rules. Its store will validate and write version 1 of `PKSV`. A separate, read-only importer will decode v0.1 `PKV2` into the current model. Prefer a valid current save, preserve the original, validate the converted state before committing it and verify the new save by reading it back. Repeating an import must never duplicate progress or overwrite a newer save.
+2. **Integration and persistence in `src/pokemon/`**. `PokemonHooks.h` is the only entry point from CrossInk. The service owns the active session and applies rules. Its store validates and writes version 1 of `PKSV`. A separate, read-only importer decodes v0.1 `PKV2` into the current model. Prefer a valid current save, preserve the original, validate the converted state before committing it and verify the new save by reading it back. Repeating an import must never duplicate progress or overwrite a newer save.
 3. **Screens in `src/activities/pokemon/`**. Give each screen a small activity. Use the activity manager for navigation and lifetime, logical buttons for input, and the render lock for display state. Shared SD paths and bitmap drawing live in `src/components/pokemon/`. Screens ask the service to change game state and never interpret save bytes.
 
 ## CrossInk boundary
 
 Guard every integration include, action, hook call and product implementation with `#if defined(CROSSINK_ENABLE_POKEMON)`. Leave the flag undefined in stock builds. Only `pokemon-x3`, `pokemon-simulator-X3` and `pokemon-simulator-X4` opt in. The product flag selects the version label. Keep Home integration to the menu and factory callback. Keep themes, sleep artwork, reader cache formats and `CrossPointSettings` independent.
 
-EPUB, TXT and XTC report entry, accepted page turns, polling, exit and flush before a restart that bypasses exit. A borrowed book path expires when the hook returns. The activity manager calls the sleep hook with the render lock held. Polling stays silent. Future hooks must avoid SD writes on every page turn and must tolerate both sleep and exit for the same session.
+EPUB, TXT and XTC report entry, accepted page turns, polling, exit and flush before a restart that bypasses exit. A borrowed book path expires when the hook returns. The activity manager calls the sleep hook with the render lock held. Polling stays silent. Page turns never write to SD. Sleep and exit can both occur for one session.
 
 Stock output must stay byte-for-byte unchanged for identical build inputs. The translation scanner sees references inside inactive preprocessor guards, so stock generation excludes `STR_POKEMON*` from IDs, glyph sets, strings and source hashes. Test the generated files against the stock baseline. Compare the linked sizes and check the stock ELF with `nm -C`. Firmware built from different Git revisions embeds different provenance.
 
@@ -100,3 +100,93 @@ Both builds matched Slice 1A. Stock flash and static RAM changed by zero bytes f
 All five sequential builds passed with pioarduino 6.1.19 in the order `default`, `pokemon-x3`, `simulator`, `pokemon-simulator-X3` and `pokemon-simulator-X4`. Both stock executables had zero Pokémon symbols under `nm -C`. All seven generated headers matched the host in each product build.
 
 Use the physical X3 artwork and reader checks above for this slice. Once the service is connected, verify pre-starter banking, sleep followed by exit, and resuming a charged move with zero remaining PP. Measure free heap, largest block and task stack margin with the PC full. No reader cache reset is needed.
+
+## Slice 2 · Reader service and SD saves
+
+`PokemonHooks` forwards wrapping millisecond samples to one `pokemonService()`.
+EPUB, TXT and XTC share its tracker and fractional minutes. The first reader
+entry or UI query loads state. Page turns and polls only update memory. On
+flush the service polls once more. Sleep and exit end a session once. If
+loading failed, the service retains unapplied minutes until it can load.
+Once applied, a dirty snapshot can be retried with `flush()` without rolling
+events again. Unsaved progress and fractional minutes do not survive a reset.
+
+The [save format](../file-formats.md#pokémon-saves-optional-builds) stores the
+PRNG state and all active records. The store selects the highest valid
+generation and falls back on malformed payloads as well as damaged files.
+It checks both slots for changes before writing the inactive one, syncs,
+closes, then reopens and verifies length, generation and CRC. A read error
+or a future version blocks replacement. Generation never wraps.
+
+### Slice 3 integration
+
+- Use the service from the foreground task. Check `state()` for a load failure
+  before offering a new game. A pre-starter bank leaves `hasActiveSave()`
+  false so the player can still choose a legacy save. Only request the
+  legacy preview when opening that choice. The reader never imports automatically.
+- Preview uses the highest valid legacy sequence. Conversion retains XP, gender,
+  nicknames, the Pokédex, reading minutes and stones. It generates IVs,
+  level-appropriate moves, full HP and PP, 10 Poké Balls and two Potions at
+  Pallet Town. Legacy event notices and record flags have no v1 counterparts.
+  If the original starter was released, the first caught starter in dex order
+  determines the rival's team. Oversized collections and stone counts above
+  255 fail before conversion. Any additional banked reading advances the game
+  after conversion.
+- Starting, importing and pausing flush immediately. If an SD write fails,
+  check `dirty()` and retry `flush()`. Other accepted actions mark state
+  dirty. Flush at screen boundaries. `pendingEventCount()` counts queued
+  opponents, individual party move choices and one available evolution per
+  party member once its move choices are resolved.
+- The battle session borrows the live state. On reopening a saved battle,
+  call `resumeBattle()` before accepting actions. `battlePhase()` distinguishes
+  a forced switch. A paused battle can be forfeited without resuming.
+  Home still launches the artwork check.
+
+### Slice 2 verification
+
+All 125 Pokémon CTests passed, including five save codec cases, four importer
+cases, seven store cases and eight service cases. Build `PokemonSaveCodecTest`,
+`PokemonLegacyImportTest`, `PokemonStoreTest` and `PokemonServiceTest` alongside
+the Slice 1B targets, then run `ctest -R Pokemon --output-on-failure`. The
+192-byte PKV2 fixture is a female level 5 Squirtle with 52 XP. The hook tests
+use the real entry points, a wrapping host clock and a fault-injecting SD stub.
+
+All five builds passed sequentially in the order `default`, `pokemon-x3`,
+`simulator`, `pokemon-simulator-X3`, `pokemon-simulator-X4`. Both stock
+executables had zero Pokémon symbols under `nm -C` and no generated
+Pokémon headers. All seven generated tables in each product build matched
+the host byte for byte.
+
+The Linux builds used pioarduino 6.1.19, SDK `f588436f25c2` and a 6,553,600-byte
+OTA slot. All sizes are bytes. Headroom uses the complete image.
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| `pokemon-x3` | 6,221,039 | 76,932 | 6,235,760 | 317,840 |
+
+Stock flash and static RAM changed by zero bytes. The product adds 35,056
+bytes of linked flash and 112 bytes of static RAM over stock. Relative to
+Slice 1B the increases are 30,746 and 96 bytes. The X3 ELF includes the
+tracker, reading progression, codec and store. The linker still discards
+legacy conversion and battle actions until screens call them. Remeasure
+after Slice 3.
+
+The service occupies 76 bytes of static storage on C3. Its heap state is
+9,820 bytes. One temporary 10,240-byte allocation serves both files and
+verification, so the two allocations together need 20,060 bytes plus
+allocator and HAL overhead. A full collection, both full queues and a
+six-foe battle encode to 9,506 bytes. A separate RISC-V GCC 14.2.0
+`-fstack-usage` compile measured individual frames up to 160 bytes for
+legacy conversion, 112 for the store, 96 for service actions and 80 for the
+codec. These exclude callers, nested functions and the SD driver.
+
+On a physical X3, back up the card and use a test copy. Confirm Home still
+opens the artwork check. Turn a page and read for at least a minute in each
+format. Check that a turn does not cause a write, exiting alternates slots
+and sleep followed by exit creates just one generation. Restart with the
+newest slot truncated and verify the next save continues from the older
+bank. Use a write-protected or failing test card to check serial errors and
+retry while powered. Confirm both legacy file hashes remain unchanged.
+Measure free heap, largest free block and task stack margin during sleep
+with a full PC and a paused battle. No EPUB cache reset is needed.

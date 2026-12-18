@@ -5,6 +5,7 @@
 - On Pokémon builds, open Pokémon from Home to check the starter sprites and switch to a Pokédex card. Missing artwork shows SD card setup instructions.
 - Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches. The Pokémon screen still shows the artwork check while gameplay is in development.
 - Added reading credit, party growth, catching and resumable battle rules for the upcoming Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
+- Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
 
 ## [v2.1.0] - 2026-12-14
 

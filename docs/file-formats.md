@@ -5,6 +5,47 @@ All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8 unless a format notes a
 fixed-size char buffer.
 
+## Pokémon saves (optional builds)
+
+`/.crosspoint/pokemon-save-a.bin` and `/.crosspoint/pokemon-save-b.bin` hold alternating
+snapshots. All integers are unsigned little-endian unless indicated. A boolean
+is a single 0 or 1 byte. The 18-byte header is followed immediately by the payload.
+
+| Offset | Bytes | Field |
+| ---: | ---: | --- |
+| 0 | 4 | ASCII `PKSV` |
+| 4 | 2 | Version 1 |
+| 6 | 4 | Generation, starting at 1 |
+| 10 | 4 | Exact payload length |
+| 14 | 4 | IEEE CRC-32 of bytes 0–13 followed by the payload |
+
+The payload starts with three 32-bit values (PRNG state, banked minutes and
+lifetime reading minutes), the 16-bit starter species, progress and League
+round bytes, then the seven-byte map position (area, frontier, 16-bit route
+steps and banked steps, camping). Two 19-byte bitsets store seen and caught
+species, with species 1 in bit 0. The 96 bag bytes use item IDs directly,
+with index 0 reserved.
+
+Party and PC each use a count byte followed by that many 58-byte records.
+Each record stores 16-bit species, total XP and HP, then level, gender,
+ailment, turns, five IVs, four (move, PP) pairs, a 16-bit pending learnset mask
+and a 33-byte NUL-terminated nickname. Evolution choices follow from level,
+species, pending moves and available items.
+
+Three miss counters precede the wild and trainer counts, followed by four
+bytes per wild encounter and six per trainer. The battle kind byte ends an
+idle save. Active battles add wild gender, gym, player and foe slots, foe
+count, participants and escape attempts, then seven bytes per roster member
+and two combatants in the field order of `PokemonSaveCodec.cpp`. Stage
+modifiers are signed bytes. No C++ struct padding or inactive array slots
+are serialized. An empty bank occupies 183 bytes and a single starter 241.
+
+Legacy `/.crosspoint/pokemon-a.bin` and `/.crosspoint/pokemon-b.bin` are read
+only. PKV2 snapshots have a 24-byte header, 96-byte (v1) or 116-byte (v2)
+state, 48-byte records and a trailing IEEE CRC-32 covering all preceding
+bytes. Party IDs select records in party order. Other records enter the PC
+in file order. No reader cache changes are involved.
+
 ## Server reading streak
 
 `/.crosspoint/server_streak_<source>.bin` caches the combined CrossPoint Sync
