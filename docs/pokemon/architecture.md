@@ -1,6 +1,6 @@
 # Pokémon v1 architecture
 
-The optional Pokémon build now opens a save preview, starter flow or adventure Hub from Home. See [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the current behavior and SD layout. Earlier sections record the implementation gates and measurements for each slice.
+The optional build opens the adventure from Home. See [Slice 3B](#slice-3b--gameplay-and-collection) for battles, travel and collection management and [Slice 3A](#slice-3a--opening-flow-and-adventure-hub) for the opening flow and SD layout. Earlier sections record the implementation gates and measurements for each slice.
 
 ## Where code belongs
 
@@ -212,8 +212,7 @@ state without rerolling the starter or importing twice.
 The Hub shows current route progress, lead HP, basic balls and potions.
 A paused battle takes priority over queued rows. Otherwise each nonempty
 queue gets a separate count above the six permanent choices. The Pokédex
-cycles through caught cards. The remaining rows show a temporary notice
-and leave queues and battles intact.
+cycles through caught cards. Slice 3B connects the remaining rows to playable screens.
 
 ### Optional SD artwork
 
@@ -294,3 +293,99 @@ nickname and reopen the game. Check HP, route minutes, caught cards and
 mapped buttons. Repeat with the unmodified legacy pack and with the pack
 removed. Check serial logs for SD errors, free heap, largest block and
 render stack margin. No EPUB cache reset is needed.
+
+## Slice 3B · Gameplay and collection
+
+The Hub owns the portrait orientation, SD decoder and tiles. Its child screens
+borrow the live state by const reference. Button handlers on the foreground
+task use the service under the render lock. The Hub flushes changes on return
+and offers a retry after a failed write. The existing sleep hook also flushes
+the service. No new save fields or reader cache changes are required.
+
+- A single waiting opponent opens directly. Longer queues let the player pick
+  a slot. The service consumes that slot only when the battle starts. The
+  battle screen reads the service's snapshot, retaining move IDs and XP
+  counters across a turn because the last turn clears the snapshot. Each
+  accepted turn produces a single screen with the outcome and next choices.
+  Back cancels a submenu. Back at the command menu or forced switch pauses
+  and saves. Resume offers a separate, confirmed forfeit.
+- The map draws the 160 × 144 flash bitmap at 3× into the current framebuffer.
+  The solid pin marks the player. Arrows cycle through unlocked destinations.
+  Fly to a previous area to camp or select the current area to toggle walking.
+  The catch tally counts the ordinary wild pool. After Blue, Fly also reaches
+  Cerulean Cave. Resuming the walk from the cave returns to the frontier.
+- Party actions include moves and PP, changing the lead, resolving the oldest
+  move choice, level evolution and depositing a member. The bag lists owned
+  balls, the four supported medicines and evolution items including Link Cable.
+  Field and battle medicine share the HP and status rules. The PC displays
+  eight entries per page. Confirm withdraws into a vacancy or asks whom to
+  swap with a full party. Transfers protect the last conscious fighter.
+- The Gyms list shows each team's highest level. Select a row to see the
+  location and badge. Challenge leaders in their towns and enter the League
+  at Indigo Plateau. Each win selects the next round. After Blue, visit the
+  gyms or Plateau again for the stronger teams.
+
+The supplied extended pack adds back sprites for 004 and 006. Running the
+optional generator on a copy now enlarges each back to fit a 144-pixel
+square at up to 6× before dithering. The supplied study produces 132 × 102
+and 140 × 130 BMPs respectively. The decoder also accepts the original
+22 × 17 and 28 × 26 BMPs and scales them as it reads. Fighters without
+backs use front art. Missing optional files fall back to the original heroes,
+built-in fonts and plain double borders. Each image is closed before the next
+is opened.
+
+### Slice 3B verification
+
+All 139 selected Debug CTests passed, including 129 Pokémon cases, nine
+language-cache and I18n tests, and the language asset publication regression.
+Use a Python interpreter with Pillow for the pack tests.
+
+The five PlatformIO environments passed sequentially in the order
+`default`, `pokemon-x3`, `simulator`, `pokemon-simulator-X3` and
+`pokemon-simulator-X4`. Both stock executables had zero Pokémon symbols
+under `nm -C`. All three stock translation files matched the pre-UI baseline
+byte for byte. All seven generated Pokémon headers matched the host build
+in each product environment.
+
+The X3 and X4 simulator checks used temporary saves encoded by the production
+codec. They covered both queues, Struggle, a forced switch, field and battle
+medicine, catching with a full party, pause across restart, forfeit, defeat,
+a level-up, a gym, a rematch and Blue's final turn. They also covered map
+travel and camp, returning from the cave, learning, both evolution paths,
+lead changes, PC pagination, withdrawal and swaps. The layout fixtures set
+the party, moves, inventory and progression explicitly. The panel captures
+use the regenerated backs. The visible region of each full panel matched
+the SDL screenshot, which omits two bezel pixels on each edge. Both the
+older extended pack and the original 614 BMPs were also exercised.
+
+Measured on Linux with pioarduino 6.1.19 and SDK `f588436f25c2`. All values
+are bytes. OTA headroom subtracts the complete image from 6,553,600.
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| `pokemon-x3` | 6,295,505 | 77,396 | 6,310,224 | 243,376 |
+
+Stock flash and RAM changed by zero bytes. The product uses 109,522 more
+linked flash bytes and 576 more static RAM bytes than stock. The increases
+from Slice 3A are 52,336 and 280 bytes.
+
+C3 debug information gives 140 bytes each for Map and Gyms, 144 for Box,
+164 for Bag, 168 for Party and 388 for Battle. These are fallible activity
+allocations that must outlive a foreground button event and subsequent
+render callbacks. The deepest gameplay path holds the 1,648-byte Hub,
+Gyms and Battle together for 2,176 bytes. This excludes the service,
+allocator overhead, Home, task stacks and transient SD buffers. The largest
+individual stack adjustment among the new screens was 208 bytes in the
+arena draw. The opening flow still peaks at 224 bytes per frame. Nested calls and the SD driver require
+additional stack space.
+
+On a physical X3 or X4, use a backed-up test card. From Home open Pokémon,
+enter a queued battle, spend PP, switch and press Back. Sleep and restart.
+Resume and check the same HP, PP and opponent. Try a catch with a full
+party and withdraw or swap the catch at the PC. Verify a level evolution,
+an item evolution, a move replacement, a gym win, the next League round and
+a rematch. Fly, camp, resume walking and verify the position after a restart.
+Repeat with the 614-BMP pack. Check logs for SD errors and measure free heap,
+the largest block and both task stack margins during battle and save.
+No EPUB cache reset is needed.

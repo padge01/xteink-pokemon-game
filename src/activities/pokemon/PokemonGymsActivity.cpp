@@ -41,6 +41,7 @@ void PokemonGymsActivity::choose() {
     return;
   }
   startActivityForResult(std::move(child), [this](const ActivityResult&) {
+    RenderLock lock(*this);
     if (paused() || !service.flush())
       finish();
     else

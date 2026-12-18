@@ -55,7 +55,8 @@ bool PokemonArt::tiles(const char* path, uint8_t* output, int columns, int rows)
   return read(nullptr, path, Rect{0, 0, columns * 8, rows * 8}, 1, output);
 }
 
-bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas) {
+bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas,
+                      bool backSprite) {
   if (!path || scale < 1 || !Storage.exists(path)) return false;
   FsFile file;
   if (!openPath(file, path)) return false;
@@ -63,11 +64,15 @@ bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds
   const auto stream = [&]() {
     if (bitmap->parseHeaders() != BmpReaderError::Ok || !bitmap->is1Bit()) return false;
     const int w = bitmap->getWidth(), h = bitmap->getHeight();
+    if (w <= 0 || h <= 0) return false;
+    // Original pack backs are native tiles. Newer packs enlarge before
+    // dithering so the dots stay one display pixel wide.
+    if (backSprite) scale = std::max(1, std::min({6, bounds.width / w, bounds.height / h}));
     if (w > bounds.width / scale || h > bounds.height / scale || bitmap->getRowBytes() > static_cast<int>(sizeof(raw)))
       return false;
     if (atlas && (w != bounds.width || h != bounds.height)) return false;
-    const int left = bounds.x + (bounds.width - w * scale) / 2;
-    const int top = bounds.y + (bounds.height - h * scale) / 2;
+    const int left = bounds.x + (backSprite ? 0 : (bounds.width - w * scale) / 2);
+    const int top = bounds.y + (bounds.height - h * scale) / (backSprite ? 1 : 2);
     for (int row = 0; row < h; ++row) {
       if (bitmap->readNextRow(decoded, raw) != BmpReaderError::Ok) return false;
       const int y = bitmap->isTopDown() ? row : h - 1 - row;
@@ -100,6 +105,13 @@ bool PokemonArt::front(const GfxRenderer& renderer, uint16_t id, Rect bounds, in
   // All original heroes have a 120 by 90 canvas.
   return drawScaled(renderer, pokemonSpeciesArtPath(id, true, path, sizeof(path)), bounds,
                     std::min(bounds.width / 120, bounds.height / 90));
+}
+
+bool PokemonArt::back(const GfxRenderer& renderer, uint16_t id, int left, int bottom) {
+  char path[48];
+  if (read(&renderer, pokemonBackArtPath(id, path, sizeof(path)), Rect{left, bottom - 144, 144, 144}, 1, nullptr, true))
+    return true;
+  return front(renderer, id, Rect{left, bottom - 180, 180, 180}, 3);
 }
 
 bool PokemonArt::card(const GfxRenderer& renderer, uint16_t id, Rect bounds) {

@@ -310,10 +310,7 @@ void PokemonBattleActivity::arena(int top) {
                Rect{ui.w - (legendary ? 28 : 32) - size, (legendary ? 190 : 176) - size / 2, size, size},
                legendary ? 3 : 4);
   const int left = ui.w < 500 ? 30 : 44;
-  const bool small = p.speciesId == 4;
-  const Rect bounds{left, top - 10 - (small ? 102 : 130), small ? 132 : 140, small ? 102 : 130};
-  if (!ui.art.drawScaled(renderer, pokemonBackArtPath(p.speciesId, line, sizeof(line)), bounds, small ? 6 : 5))
-    ui.art.front(renderer, p.speciesId, Rect{left, top - 190, 180, 180}, 3);
+  ui.art.back(renderer, p.speciesId, left, top - 10);
   x = ui.w - 224;
   upper(name, sizeof(name), speciesData(p.speciesId)->name);
   ui.text(x, top - 158, record.nickname[0] ? record.nickname : name, 2, Align::Left, 192);
@@ -347,11 +344,12 @@ void PokemonBattleActivity::commands(int top) {
                     : tr(STR_POKEMON_TRAINER),
               2, Align::Left, x - 58);
       upper(name, sizeof(name), speciesData(battle.opponent.speciesId)->name);
-      ui.text(46, top + 87, name, 3, Align::Left, x - 58);
-      ui.text(46, top + 135, wild ? tr(STR_POKEMON_APPEARED) : tr(STR_POKEMON_SENT_OUT));
+      ui.text(46, top + (wild ? 87 : 135), name, 3, Align::Left, x - 58);
+      ui.text(46, top + (wild ? 135 : 87), wild ? tr(STR_POKEMON_APPEARED) : tr(STR_POKEMON_SENT_OUT));
     }
     const char* labels[] = {tr(STR_POKEMON_FIGHT), tr(STR_POKEMON_PKMN), tr(STR_POKEMON_ITEM), tr(STR_POKEMON_RUN)};
-    for (int i = 0; i < 4; ++i) row(x + 56, top + 34 + i * 42, labels[i], i == selected);
+    ui.cursor(x + 24, top + 34 + selected * 42);
+    for (int i = 0; i < 4; ++i) ui.text(x + 56, top + 34 + i * 42, labels[i]);
   } else {
     int x = ui.w - 272;
     ui.box(Rect{16, top, x - 32, 208});
@@ -362,7 +360,8 @@ void PokemonBattleActivity::commands(int top) {
                           ? nullptr
                           : moveData(slot == BATTLE_MOVE_SLOTS ? STRUGGLE_MOVE_ID : battle.player.moves[slot].moveId);
       if (m) upper(name, sizeof(name), m->name);
-      row(x + 56, top + 34 + i * 42, m ? name : tr(STR_POKEMON_DASH), i == selected, 176);
+      ui.text(x + 56, top + 34 + i * 42, m ? name : tr(STR_POKEMON_DASH), 2, Align::Left, 176);
+      if (i == selected) ui.cursor(x + 24, top + 34 + i * 42);
       if (i != selected || !m) continue;
       ui.text(44, top + 37, tr(STR_POKEMON_TYPE));
       ui.text(60, top + 73, typeName(m->type), 2, Align::Left, x - 92);
@@ -430,7 +429,12 @@ void PokemonBattleActivity::result() {
   char name[32];
   upper(name, sizeof(name), speciesData(foe)->name);
   ui.center(408, name, 3);
-  if (phase != BattlePhase::Fled) summary(48, ui.dialogue(208, nullptr, true), ui.w - 108);
+  if (phase == BattlePhase::Caught) {
+    const int top = ui.dialogue(160, nullptr, true);
+    ui.center(top + 40, lines[3]);
+    ui.center(top + 92, lines[4]);
+  } else if (phase != BattlePhase::Fled)
+    summary(48, ui.dialogue(208, nullptr, true), ui.w - 108);
 }
 void PokemonBattleActivity::paint() {
   if (view == View::Result)

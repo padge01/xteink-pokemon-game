@@ -17,12 +17,14 @@ class PokemonArt {
 
   // Shared 2-bpp decoded and padded source scanlines, including the wide lab table.
   uint8_t decoded[128], raw[64];
-  bool read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas);
+  bool read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas,
+            bool backSprite = false);
 
  public:
   bool drawScaled(const GfxRenderer& renderer, const char* path, Rect bounds, int scale = 1);
   bool tiles(const char* path, uint8_t* output, int columns, int rows);
   bool front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale);
+  bool back(const GfxRenderer& renderer, uint16_t id, int left, int bottom);
   bool card(const GfxRenderer& renderer, uint16_t id, Rect bounds);
 
  private:

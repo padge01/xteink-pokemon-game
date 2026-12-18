@@ -131,7 +131,7 @@ void PokemonScreen::partyList(int slot, bool prompts) {
     ui.art.drawScaled(renderer, pokemonSpeciesArtPath(p.speciesId, false, line, sizeof(line)), Rect{44, y - 7, 80, 60},
                       2);
     upper(line, sizeof(line), speciesData(p.speciesId)->name);
-    ui.text(136, y, p.nickname[0] ? p.nickname : line, 2, Align::Left, ui.w - 300);
+    ui.text(136, y, p.nickname[0] ? p.nickname : line, 2, Align::Left, ui.w - 316);
     const char* tag = !p.hp ? tr(STR_POKEMON_FNT) : status(p.status);
     ui.text(ui.w - 122, y, tag, 2, Align::Right, 52);
     level(ui.w - 24, y, p.level);

@@ -43,7 +43,7 @@ class UiPackTest(unittest.TestCase):
                 "ui/font.bmp": (128, 56), "ui/frame.bmp": (48, 8),
                 "ui/table.bmp": (480, 66), "ui/table-small.bmp": (432, 66),
                 "ui/pokeball.bmp": (24, 24), "ui/oak.bmp": (48, 48),
-                "ui/004-5.bmp": (40, 40), "backs/004.bmp": (8, 8), "items/potion.bmp": (32, 32)
+                "ui/004-5.bmp": (40, 40), "backs/004.bmp": (48, 48), "items/potion.bmp": (32, 32)
             }
             for name, size in expected.items():
                 with Image.open(output / name) as image:

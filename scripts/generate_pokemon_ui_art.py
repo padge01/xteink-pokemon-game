@@ -143,7 +143,10 @@ def sprite(output, folder, number, path):
     image = base.convert("L")
     image = image.crop(ImageOps.invert(image).getbbox())
     if folder == "backs":
-        bayer(image, 1).save(output / "backs" / f"{number:03}.bmp")
+        # Match the arena's 144-pixel square and preserve the original
+        # outline. Dither at display resolution like the front variants.
+        factor = max(1, min(6, 144 // max(image.size)))
+        bayer(image, factor).save(output / "backs" / f"{number:03}.bmp")
     else:
         for factor in (3, 4, 5):
             bayer(image, factor).save(output / "ui" / f"{number:03}-{factor}.bmp")
