@@ -3,6 +3,7 @@
 ### Added
 
 - On Pokémon builds, open Pokémon from Home to check the starter sprites and switch to a Pokédex card. Missing artwork shows SD card setup instructions.
+- Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches. The Pokémon screen still shows the artwork check while gameplay is in development.
 
 ## [v2.1.0] - 2026-12-14
 
