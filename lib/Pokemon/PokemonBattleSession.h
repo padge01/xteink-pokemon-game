@@ -3,6 +3,10 @@
 
 namespace pokemon {
 enum class BattlePhase : uint8_t { Inactive, AwaitingAction, MustSwitch, Won, Lost, Caught, Fled };
+struct BattleReward {
+  uint8_t itemId = 0;
+  uint8_t count = 0;
+};
 struct BattleStep {
   BattleTurnResult turn{};
   BattlePhase phase = BattlePhase::Inactive;
@@ -23,6 +27,7 @@ class PokemonBattleSession {
   bool pause();
   bool resume();
   BattlePhase phase() const;
+  const std::array<BattleReward, 3>& lastRewards() const { return lastRewards_; }
   BattleStep useMove(uint8_t slot, const RandomSource& rng);
   BattleStep switchPokemon(uint8_t partySlot, const RandomSource& rng);
   BattleStep useItem(BagItem item, uint8_t partySlot, const RandomSource& rng);
@@ -32,6 +37,7 @@ class PokemonBattleSession {
  private:
   PokemonState& s;
   SavedBattle& b;
+  std::array<BattleReward, 3> lastRewards_{};
   bool active = false;
   bool available() const;
   uint8_t firstAble() const;

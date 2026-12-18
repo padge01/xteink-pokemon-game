@@ -38,9 +38,18 @@ void PokemonService::credit(uint8_t minutes) {
   }
   unapplied_ += minutes;
   if (!unapplied_ || !state_) return;
+  const bool active = state_->starterSpeciesId != 0;
+  const uint32_t beforeReadingMinutes = state_->readingMinutes;
   if (!applyCreditedMinutes(*state_, unapplied_, random())) {
     LOG_ERR("PKMN", "Cannot apply reading credit");
     return;
+  }
+  if (active) {
+    const uint32_t appliedMinutes = state_->readingMinutes - beforeReadingMinutes;
+    const uint32_t gainedXp =
+        (state_->readingMinutes / READING_MINUTES_PER_XP) - (beforeReadingMinutes / READING_MINUTES_PER_XP);
+    recentMinutes_ = appliedMinutes > UINT32_MAX - recentMinutes_ ? UINT32_MAX : recentMinutes_ + appliedMinutes;
+    recentXp_ = gainedXp > UINT32_MAX - recentXp_ ? UINT32_MAX : recentXp_ + gainedXp;
   }
   unapplied_ = 0;
   dirty_ = true;
@@ -117,6 +126,7 @@ uint16_t PokemonService::pendingEventCount() {
       }
     }
   }
+  if (s.savedBattle.kind != BattleKind::None) return count ? count : 1;
   return count;
 }
 bool PokemonService::changed(bool accepted) {
@@ -133,6 +143,10 @@ bool PokemonService::startRoadTrainer(uint8_t slot) {
 }
 bool PokemonService::startLeague(uint8_t gym) { return ensureLoaded() && changed(battle_->startLeague(gym)); }
 BattlePhase PokemonService::battlePhase() const { return battle_ ? battle_->phase() : BattlePhase::Inactive; }
+const std::array<BattleReward, 3>& PokemonService::lastRewards() const {
+  static constexpr std::array<BattleReward, 3> empty{};
+  return battle_ ? battle_->lastRewards() : empty;
+}
 BattleStep PokemonService::useMove(uint8_t slot) {
   return battle_ ? changed(battle_->useMove(slot, random())) : BattleStep{};
 }
@@ -153,6 +167,7 @@ bool PokemonService::forfeitBattle() {
   battle_.emplace(*state_);
   return true;
 }
+bool PokemonService::restInTown() { return ensureLoaded() && changed(pokemon::restInTown(*state_)); }
 bool PokemonService::flyToArea(uint8_t area) { return ensureLoaded() && changed(pokemon::flyToArea(*state_, area)); }
 bool PokemonService::toggleCamp() { return ensureLoaded() && changed(pokemon::toggleCamp(*state_)); }
 bool PokemonService::setLead(uint8_t slot) { return ensureLoaded() && changed(pokemon::setLead(*state_, slot)); }

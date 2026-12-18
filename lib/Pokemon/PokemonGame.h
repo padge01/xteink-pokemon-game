@@ -13,6 +13,8 @@ constexpr uint16_t xpRequired(uint8_t level) {
 }
 uint16_t recordMaxHp(const PokemonRecord& record);
 void healParty(PokemonParty& party);
+bool partyNeedsRest(const PokemonParty& party);
+bool restInTown(PokemonState& state);
 bool createRecord(PokemonRecord& record, uint16_t speciesId, uint8_t level, const RandomSource& random);
 void grantXp(PokemonRecord& record, uint32_t xp);
 void grantPartyXp(PokemonState& state, uint8_t slot, uint16_t xp);

@@ -56,11 +56,19 @@ constexpr VictorySupplies VICTORY_SUPPLIES[] = {
     {CHAMPION_GYM_INDEX, {{BagItem::UltraBall, 2}, {BagItem::FullRestore, 2}}},
 };
 
-void awardSupplies(PokemonBag& bag, uint8_t gym) {
+void awardSupplies(PokemonBag& bag, uint8_t gym, std::array<BattleReward, 3>& rewards) {
+  rewards = {};
   for (const auto& prize : VICTORY_SUPPLIES) {
     if (gym > prize.lastGym) continue;
-    for (const auto& supply : prize.items)
-      if (supply.count) addToBag(bag, static_cast<uint8_t>(supply.item), supply.count);
+    size_t out = 0;
+    for (const auto& supply : prize.items) {
+      if (!supply.count) continue;
+      const uint8_t id = static_cast<uint8_t>(supply.item);
+      const uint8_t before = bag.counts[id];
+      addToBag(bag, id, supply.count);
+      const uint8_t added = bag.counts[id] > before ? bag.counts[id] - before : 0;
+      if (added && out < rewards.size()) rewards[out++] = {id, added};
+    }
     return;
   }
 }
@@ -118,6 +126,7 @@ void PokemonBattleSession::sendOpponent() {
 }
 
 void PokemonBattleSession::begin(BattleKind kind) {
+  lastRewards_ = {};
   b.kind = kind;
   sendPlayer(firstAble());
   sendOpponent();
@@ -219,10 +228,11 @@ void PokemonBattleSession::awardXp() {
 }
 
 BattleStep PokemonBattleSession::finish(BattlePhase result, const BattleTurnResult& turn) {
+  lastRewards_ = {};
   if (result == BattlePhase::Lost) recover(s);
   if (result == BattlePhase::Won && b.kind == BattleKind::League) {
     s.battleProgress = std::max(s.battleProgress, b.gymIndex);
-    awardSupplies(s.bag, b.gymIndex);
+    awardSupplies(s.bag, b.gymIndex, lastRewards_);
     if (b.gymIndex >= MAP_LEAGUE_GYM_INDEX) {
       s.gauntletRound = b.gymIndex == CHAMPION_GYM_INDEX ? 0 : s.gauntletRound + 1;
     } else if (applyBankedStepsAfterGymWin(s.map, s.battleProgress).arrivedInTown)

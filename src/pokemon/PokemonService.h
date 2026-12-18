@@ -28,6 +28,12 @@ class PokemonService {
   bool importLegacySave(uint32_t expectedSequence = 0);
   bool startNewGame(uint16_t starterSpeciesId, const char* nickname = nullptr);
   uint16_t pendingEventCount();
+  uint32_t recentReadingMinutes() const { return recentMinutes_; }
+  uint32_t recentReadingXp() const { return recentXp_; }
+  void clearReadingRecap() {
+    recentMinutes_ = 0;
+    recentXp_ = 0;
+  }
   bool dirty() const { return dirty_ || unapplied_; }
   bool flush();
 
@@ -35,6 +41,7 @@ class PokemonService {
   bool startRoadTrainer(uint8_t slot);
   bool startLeague(uint8_t gym);
   BattlePhase battlePhase() const;
+  const std::array<BattleReward, 3>& lastRewards() const;
   BattleStep useMove(uint8_t slot);
   BattleStep switchPokemon(uint8_t slot);
   BattleStep useItem(BagItem item, uint8_t slot);
@@ -43,6 +50,7 @@ class PokemonService {
   bool pauseBattle();
   bool resumeBattle();
   bool forfeitBattle();
+  bool restInTown();
   bool flyToArea(uint8_t area);
   bool toggleCamp();
   bool setLead(uint8_t slot);
@@ -63,6 +71,8 @@ class PokemonService {
   std::optional<PokemonBattleSession> battle_;
   uint32_t rngState_;
   uint32_t unapplied_ = 0;
+  uint32_t recentMinutes_ = 0;
+  uint32_t recentXp_ = 0;
   bool dirty_ = false;
   bool importing_ = false;
 

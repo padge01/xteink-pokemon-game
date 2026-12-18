@@ -173,6 +173,18 @@ TEST_F(PokemonBattleSessionTest, LeagueVictorySuppliesAndCap) {
   winTeam();
   EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
   EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+  const auto& rewards = session.lastRewards();
+  EXPECT_EQ(rewards[0].itemId, static_cast<uint8_t>(BagItem::UltraBall));
+  EXPECT_EQ(rewards[0].count, 1);
+  EXPECT_EQ(rewards[1].itemId, 0);
+  EXPECT_EQ(rewards[1].count, 0);
+  EXPECT_EQ(rewards[2].itemId, 0);
+  EXPECT_EQ(rewards[2].count, 0);
+  // A subsequent wild victory clears stale League rewards.
+  s.gauntletRound = 0;
+  ASSERT_TRUE(wild());
+  winTeam();
+  EXPECT_EQ(session.lastRewards()[0].count, 0);
 }
 TEST_F(PokemonBattleSessionTest, OnlyLeagueWinsPaySupplies) {
   s.bag = {};

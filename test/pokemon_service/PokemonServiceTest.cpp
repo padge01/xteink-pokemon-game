@@ -173,7 +173,7 @@ TEST_F(PokemonServiceTest, PauseReopenResumeAndForfeit) {
   ASSERT_GT(service.state()->wildCount, 0);
   const auto count = service.pendingEventCount();
   ASSERT_TRUE(service.startWild(0));
-  EXPECT_EQ(service.pendingEventCount(), count - 1);
+  EXPECT_EQ(service.pendingEventCount(), count > 1 ? count - 1 : 1);
   ASSERT_TRUE(service.pauseBattle());
   const auto& before = service.state()->savedBattle;
   PokemonService reboot(1);
@@ -255,6 +255,66 @@ TEST_F(PokemonServiceTest, BadgeCountsActionableChoicesAndBothQueues) {
   EXPECT_EQ(service.pendingEventCount(), 4);
   ASSERT_TRUE(service.evolvePokemon(0, EvolutionItem::ThunderStone));
   EXPECT_EQ(service.pendingEventCount(), 3);
+}
+TEST_F(PokemonServiceTest, TransientReadingRecapTracksActiveReadingOnly) {
+  // Pre-starter banking does not accumulate recap.
+  service.onReaderEnter(0);
+  service.onReaderPageTurn(0);
+  ASSERT_TRUE(service.onReaderExit(180000));
+  EXPECT_EQ(service.recentReadingMinutes(), 0U);
+  EXPECT_EQ(service.recentReadingXp(), 0U);
+
+  ASSERT_TRUE(service.startNewGame(1));
+  EXPECT_EQ(service.recentReadingMinutes(), 0U);
+  EXPECT_EQ(service.recentReadingXp(), 0U);
+
+  // First minute after odd 3-minute bank crosses 4 minutes -> +1 XP.
+  service.onReaderEnter(200000);
+  service.onReaderPageTurn(200000);
+  ASSERT_TRUE(service.onReaderExit(260000));
+  EXPECT_EQ(service.recentReadingMinutes(), 1U);
+  EXPECT_EQ(service.recentReadingXp(), 1U);
+
+  // Two more minutes -> 3m total, 6m total clock -> +2 XP total.
+  service.onReaderEnter(300000);
+  service.onReaderPageTurn(300000);
+  ASSERT_TRUE(service.onReaderExit(420000));
+  EXPECT_EQ(service.recentReadingMinutes(), 3U);
+  EXPECT_EQ(service.recentReadingXp(), 2U);
+
+  service.clearReadingRecap();
+  EXPECT_EQ(service.recentReadingMinutes(), 0U);
+  EXPECT_EQ(service.recentReadingXp(), 0U);
+}
+TEST_F(PokemonServiceTest, PendingEventCountIncludesPausedBattleAndRestInTown) {
+  ASSERT_TRUE(service.startNewGame(4));
+  EXPECT_EQ(service.pendingEventCount(), 0U);
+  EXPECT_TRUE(service.restInTown());
+
+  PokemonStore store;
+  auto state = makeUniqueNoThrow<PokemonState>();
+  ASSERT_TRUE(state);
+  uint32_t seed = 7;
+  ASSERT_TRUE(store.load(*state, seed));
+  state->wild[0] = {19, 5, Gender::Male};
+  state->wildCount = 1;
+  state->party.members[0].hp = 1;
+  ASSERT_TRUE(store.save(*state, seed));
+
+  PokemonService game(3);
+  EXPECT_EQ(game.pendingEventCount(), 1U);
+  ASSERT_TRUE(game.startWild(0));
+  EXPECT_EQ(game.state()->wildCount, 0U);
+  ASSERT_TRUE(game.pauseBattle());
+  EXPECT_EQ(game.pendingEventCount(), 1U);
+  EXPECT_FALSE(game.restInTown());
+  EXPECT_EQ(game.state()->party.members[0].hp, 1);
+
+  ASSERT_TRUE(game.forfeitBattle());
+  EXPECT_EQ(game.pendingEventCount(), 0U);
+  EXPECT_TRUE(game.restInTown());
+  EXPECT_EQ(game.state()->party.members[0].hp, recordMaxHp(game.state()->party.members[0]));
+  EXPECT_EQ(game.lastRewards()[0].count, 0U);
 }
 }  // namespace
 }  // namespace pokemon

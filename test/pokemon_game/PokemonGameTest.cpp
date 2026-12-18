@@ -400,4 +400,131 @@ TEST(PokemonGame, HugeBankedMinutesAreBounded) {
   EXPECT_EQ(s.bankedMinutes, 0U);
   EXPECT_EQ(s.readingMinutes, MAX_BANKED_MINUTES);
 }
+TEST(PokemonGame, QueueEvictionProtectsLegendariesAndDuplicatesEvictFirst) {
+  // 1. Caught legendary is NOT evicted by an incoming non-legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};  // Articuno (Legendary)
+    s.wild[1] = {30, 5, Gender::Female};
+    s.wild[2] = {31, 5, Gender::Female};
+    s.wild[3] = {32, 5, Gender::Male};
+    markSpecies(s.caught, 144);
+    applyCreditedMinutes(s, 15, low);  // Rolls uncaught 16 (Pidgey)
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 30);
+    EXPECT_EQ(s.wild[2].speciesId, 31);
+    EXPECT_EQ(s.wild[3].speciesId, 32);
+  }
+  // 2. Duplicate non-legendary is evicted when no caught non-legendary exists, even with caught legendary present.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {30, 5, Gender::Female};
+    s.wild[2] = {32, 5, Gender::Male};
+    s.wild[3] = {30, 6, Gender::Female};
+    markSpecies(s.caught, 144);
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 32);
+    EXPECT_EQ(s.wild[2].speciesId, 30);
+    EXPECT_EQ(s.wild[3].speciesId, 16);
+  }
+  // 3. Caught non-legendary takes priority over duplicate non-legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {30, 5, Gender::Female};
+    s.wild[1] = {30, 6, Gender::Female};
+    s.wild[2] = {32, 5, Gender::Male};
+    s.wild[3] = {33, 5, Gender::Male};
+    markSpecies(s.caught, 32);
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 30);
+    EXPECT_EQ(s.wild[1].speciesId, 30);
+    EXPECT_EQ(s.wild[2].speciesId, 33);
+    EXPECT_EQ(s.wild[3].speciesId, 16);
+  }
+  // 4. Incoming legendary (Mewtwo) can evict an uncaught non-legendary when none are caught or duplicate.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {30, 50, Gender::Female};
+    s.wild[2] = {31, 50, Gender::Female};
+    s.wild[3] = {32, 50, Gender::Male};
+    applyCreditedMinutes(s, 15, low);  // Rolls Mewtwo (150) at Cerulean Cave
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 31);
+    EXPECT_EQ(s.wild[2].speciesId, 32);
+    EXPECT_EQ(s.wild[3].speciesId, 150);
+  }
+  // 5. All uncaught legendaries refuse eviction even for an incoming legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {145, 50, Gender::Genderless};
+    s.wild[2] = {146, 50, Gender::Genderless};
+    s.wild[3] = {150, 70, Gender::Genderless};
+    for (int id = 1; id <= 150; ++id) {
+      if (id != 144 && id != 145 && id != 146 && id != 150) markSpecies(s.caught, id);
+    }
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 145);
+    EXPECT_EQ(s.wild[2].speciesId, 146);
+    EXPECT_EQ(s.wild[3].speciesId, 150);
+  }
+}
+TEST(PokemonGame, PartyNeedsRestAndRestInTown) {
+  PokemonState s;
+  EXPECT_FALSE(restInTown(s));  // No starter yet
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  auto& p = s.party.members[0];
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  p.hp -= 1;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  p.status = Ailment::Poison;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_EQ(p.status, Ailment::None);
+  p.moves[0].currentPp -= 1;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  // Refused during paused battle, gauntlet, or outside a town.
+  p.hp = 1;
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(restInTown(s));
+  s.savedBattle.kind = BattleKind::None;
+  s.map.area = s.map.highestUnlockedArea = 25;
+  s.gauntletRound = 1;
+  EXPECT_FALSE(restInTown(s));
+  s.gauntletRound = 0;
+  s.map.area = s.map.highestUnlockedArea = 1;  // Route 1
+  EXPECT_FALSE(restInTown(s));
+  EXPECT_EQ(p.hp, 1);
+}
 }  // namespace

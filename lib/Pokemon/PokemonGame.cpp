@@ -54,15 +54,51 @@ bool removeAt(std::array<T, N>& queue, uint8_t& count, uint8_t slot) {
   return true;
 }
 
+bool isLegendarySpecies(uint16_t id) {
+  const auto* data = speciesData(id);
+  return data && data->acquisition == Acquisition::Legendary;
+}
+
+bool isDuplicateWild(const PokemonState& s, uint8_t index) {
+  const uint16_t id = s.wild[index].speciesId;
+  for (uint8_t i = 0; i < s.wildCount; ++i) {
+    if (i != index && s.wild[i].speciesId == id) return true;
+  }
+  return false;
+}
+
 void findWild(PokemonState& s, const RandomSource& rng) {
   if (!checkDue(s.wildMisses, rng)) return;
   WildEncounter entry;
   if (!rollAreaWildEncounter(s.map.area, s.caught, s.battleProgress, rng, entry.speciesId, entry.level)) return;
   if (s.wildCount == WILD_CAPACITY) {
     if (isSpeciesMarked(s.caught, entry.speciesId)) return;
-    uint8_t victim = 0;
-    while (victim < s.wildCount && !isSpeciesMarked(s.caught, s.wild[victim].speciesId)) ++victim;
-    if (!removeAt(s.wild, s.wildCount, victim)) return;
+    const bool incomingLegendary = isLegendarySpecies(entry.speciesId);
+    uint8_t victim = s.wildCount;
+    for (uint8_t i = 0; i < s.wildCount; ++i) {
+      const uint16_t id = s.wild[i].speciesId;
+      if (!isLegendarySpecies(id) && isSpeciesMarked(s.caught, id)) {
+        victim = i;
+        break;
+      }
+    }
+    if (victim == s.wildCount) {
+      for (uint8_t i = 0; i < s.wildCount; ++i) {
+        if (!isLegendarySpecies(s.wild[i].speciesId) && isDuplicateWild(s, i)) {
+          victim = i;
+          break;
+        }
+      }
+    }
+    if (victim == s.wildCount && incomingLegendary) {
+      for (uint8_t i = 0; i < s.wildCount; ++i) {
+        if (!isLegendarySpecies(s.wild[i].speciesId)) {
+          victim = i;
+          break;
+        }
+      }
+    }
+    if (victim == s.wildCount || !removeAt(s.wild, s.wildCount, victim)) return;
   }
   entry.gender = rollGender(*speciesData(entry.speciesId), rng);
   s.wild[s.wildCount++] = entry;
@@ -154,6 +190,24 @@ void healParty(PokemonParty& party) {
     for (auto& move : p.moves)
       if (auto* data = moveData(move.moveId)) move.currentPp = data->pp;
   }
+}
+
+bool partyNeedsRest(const PokemonParty& party) {
+  for (uint8_t i = 0; i < party.count; ++i) {
+    const auto& p = party.members[i];
+    if (p.hp < recordMaxHp(p) || p.status != Ailment::None) return true;
+    for (const auto& move : p.moves) {
+      if (const auto* data = moveData(move.moveId); data && move.currentPp < data->pp) return true;
+    }
+  }
+  return false;
+}
+
+bool restInTown(PokemonState& s) {
+  const auto* area = kantoArea(s.map.area);
+  if (!s.starterSpeciesId || battling(s) || s.gauntletRound || !area || !area->isTown) return false;
+  healParty(s.party);
+  return true;
 }
 
 bool createRecord(PokemonRecord& p, uint16_t id, uint8_t level, const RandomSource& rng) {
