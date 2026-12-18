@@ -25,6 +25,26 @@ struct TableView {
   constexpr const T& operator[](std::size_t index) const { return entries[index]; }
 };
 
+struct RandomSource {
+  void* context = nullptr;
+  uint32_t (*below)(void*, uint32_t upperExclusive) = nullptr;
+};
+
+using PokedexBits = std::array<uint8_t, (KANTO_SPECIES_COUNT + 7U) / 8U>;
+
+constexpr bool markSpecies(PokedexBits& bits, const uint16_t speciesId) {
+  if (speciesId == 0 || speciesId > KANTO_SPECIES_COUNT) return false;
+  const uint16_t zeroBased = static_cast<uint16_t>(speciesId - 1U);
+  bits[zeroBased / 8U] |= static_cast<uint8_t>(1U << (zeroBased % 8U));
+  return true;
+}
+
+constexpr bool isSpeciesMarked(const PokedexBits& bits, const uint16_t speciesId) {
+  if (speciesId == 0 || speciesId > KANTO_SPECIES_COUNT) return false;
+  const uint16_t zeroBased = static_cast<uint16_t>(speciesId - 1U);
+  return (bits[zeroBased / 8U] & static_cast<uint8_t>(1U << (zeroBased % 8U))) != 0;
+}
+
 enum class EvolutionItem : uint8_t {
   None = 0,
   MoonStone = 1,
