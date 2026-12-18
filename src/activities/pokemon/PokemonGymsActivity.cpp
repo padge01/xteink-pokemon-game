@@ -65,6 +65,7 @@ void PokemonGymsActivity::paint() {
                       : i == next() ? tr(STR_POKEMON_NEXT_GYM)
                                     : tr(STR_POKEMON_LOCKED);
     if (rematch && !league && !canFight(i)) tag = tr(STR_POKEMON_REMATCH);
+    if (rematch && league && state.map.area != MAP_INDIGO_PLATEAU) tag = tr(STR_POKEMON_PLATEAU);
     ui.text(ui.w - 132, y, tag, 2, Align::Right, 118);
     int high = 0;
     for (int j = 0; j < data.teamCount; ++j) high = std::max(high, int(gymTeamLevel(i, j, state.battleProgress)));
