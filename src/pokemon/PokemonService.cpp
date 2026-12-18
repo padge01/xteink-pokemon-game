@@ -1,0 +1,168 @@
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "PokemonService.h"
+
+#include <Logging.h>
+#include <Memory.h>
+#include <PokemonGame.h>
+
+namespace pokemon {
+RandomSource PokemonService::random() {
+  // Full-period 32-bit LCG, including seed zero. Map the high product into [0, limit).
+  return {&rngState_, [](void* context, uint32_t limit) -> uint32_t {
+            auto& seed = *static_cast<uint32_t*>(context);
+            seed = 1664525U * seed + 1013904223U;
+            return (uint64_t(seed) * limit) >> 32;
+          }};
+}
+
+bool PokemonService::ensureLoaded() {
+  if (!state_) {
+    // 9,820 bytes on C3. Allocate once, outside reader polling and page turns.
+    auto candidate = makeUniqueNoThrow<PokemonState>();
+    if (!candidate) {
+      LOG_ERR("PKMN", "Cannot allocate %zu state bytes", sizeof(PokemonState));
+      return false;
+    }
+    if (!store_.load(*candidate, rngState_)) return false;
+    state_ = std::move(candidate);
+    battle_.emplace(*state_);
+  }
+  if (unapplied_) credit(0);
+  return !unapplied_;
+}
+
+void PokemonService::credit(uint8_t minutes) {
+  if (minutes > UINT32_MAX - unapplied_) {
+    LOG_ERR("PKMN", "Reading credit overflow");
+    return;
+  }
+  unapplied_ += minutes;
+  if (!unapplied_ || !state_) return;
+  if (!applyCreditedMinutes(*state_, unapplied_, random())) {
+    LOG_ERR("PKMN", "Cannot apply reading credit");
+    return;
+  }
+  unapplied_ = 0;
+  dirty_ = true;
+}
+
+void PokemonService::onReaderEnter(uint32_t now) {
+  tracker_.beginSession(now);
+  ensureLoaded();
+}
+void PokemonService::onReaderPageTurn(uint32_t now) { credit(tracker_.pageTurn(now)); }
+void PokemonService::onReaderPoll(uint32_t now) { credit(tracker_.poll(now)); }
+bool PokemonService::onReaderFlush(uint32_t now) {
+  onReaderPoll(now);
+  return flush();
+}
+bool PokemonService::onReaderExit(uint32_t now) {
+  credit(tracker_.endSession(now));
+  return flush();
+}
+bool PokemonService::onBeforeSleep(uint32_t now) { return onReaderExit(now); }
+
+bool PokemonService::flush() {
+  if (!dirty()) return true;
+  if (!ensureLoaded() || !store_.save(*state_, rngState_)) return false;
+  dirty_ = false;
+  importing_ = false;
+  return true;
+}
+
+const PokemonState* PokemonService::state() { return ensureLoaded() ? state_.get() : nullptr; }
+bool PokemonService::hasActiveSave() { return ensureLoaded() && state_->starterSpeciesId; }
+bool PokemonService::hasLegacySave() {
+  LegacySavePreview preview;
+  return peekLegacySave(preview);
+}
+bool PokemonService::peekLegacySave(LegacySavePreview& preview) {
+  return ensureLoaded() && !state_->starterSpeciesId && store_.peekLegacySave(preview);
+}
+bool PokemonService::importLegacySave() {
+  if (importing_) return flush();
+  if (!ensureLoaded() || state_->starterSpeciesId) return false;
+  // Keep the live pre-starter bank intact if validation or conversion fails.
+  auto rng = random();
+  const auto bank = state_->bankedMinutes;
+  if (!store_.importLegacySave(*state_, rng)) return false;
+  battle_.emplace(*state_);
+  importing_ = dirty_ = true;
+  unapplied_ = bank;
+  return flush();
+}
+bool PokemonService::startNewGame(uint16_t starter, const char* nickname) {
+  return ensureLoaded() && changed(pokemon::startNewGame(*state_, starter, random(), nickname)) && flush();
+}
+
+uint16_t PokemonService::pendingEventCount() {
+  if (!hasActiveSave()) return 0;
+  const auto& s = *state_;
+  uint16_t count = s.wildCount + s.trainerCount;
+  for (uint8_t i = 0; i < s.party.count; ++i) {
+    const auto& p = s.party.members[i];
+    for (auto bits = p.pendingMoves; bits; bits &= bits - 1) ++count;
+    if (p.pendingMoves) continue;
+    for (const auto& rule : evolutionsFor(p.speciesId)) {
+      if (p.level >= rule.minimumLevel &&
+          (rule.trigger == EvolutionTrigger::Level || s.bag.counts[static_cast<uint8_t>(rule.item)])) {
+        ++count;
+        break;
+      }
+    }
+  }
+  return count;
+}
+bool PokemonService::changed(bool accepted) {
+  dirty_ |= accepted;
+  return accepted;
+}
+BattleStep PokemonService::changed(BattleStep step) {
+  changed(step.accepted);
+  return step;
+}
+bool PokemonService::startWild(uint8_t slot) { return ensureLoaded() && changed(battle_->startWild(slot, random())); }
+bool PokemonService::startRoadTrainer(uint8_t slot) {
+  return ensureLoaded() && changed(battle_->startRoadTrainer(slot));
+}
+bool PokemonService::startLeague(uint8_t gym) { return ensureLoaded() && changed(battle_->startLeague(gym)); }
+BattlePhase PokemonService::battlePhase() const { return battle_ ? battle_->phase() : BattlePhase::Inactive; }
+BattleStep PokemonService::useMove(uint8_t slot) {
+  return battle_ ? changed(battle_->useMove(slot, random())) : BattleStep{};
+}
+BattleStep PokemonService::switchPokemon(uint8_t slot) {
+  return battle_ ? changed(battle_->switchPokemon(slot, random())) : BattleStep{};
+}
+BattleStep PokemonService::useItem(BagItem item, uint8_t slot) {
+  return battle_ ? changed(battle_->useItem(item, slot, random())) : BattleStep{};
+}
+BattleStep PokemonService::throwBall(BagItem ball) {
+  return battle_ ? changed(battle_->throwBall(ball, random())) : BattleStep{};
+}
+BattleStep PokemonService::run() { return battle_ ? changed(battle_->run(random())) : BattleStep{}; }
+bool PokemonService::pauseBattle() { return battle_ && battle_->pause() && flush(); }
+bool PokemonService::resumeBattle() { return ensureLoaded() && battle_->resume(); }
+bool PokemonService::forfeitBattle() {
+  if (!ensureLoaded() || !changed(forfeitSavedBattle(*state_))) return false;
+  battle_.emplace(*state_);
+  return true;
+}
+bool PokemonService::flyToArea(uint8_t area) { return ensureLoaded() && changed(pokemon::flyToArea(*state_, area)); }
+bool PokemonService::toggleCamp() { return ensureLoaded() && changed(pokemon::toggleCamp(*state_)); }
+bool PokemonService::swapPartyWithBox(uint8_t slot, uint8_t box) {
+  return ensureLoaded() && changed(pokemon::swapPartyWithBox(*state_, slot, box));
+}
+bool PokemonService::evolvePokemon(uint8_t slot, EvolutionItem item) {
+  return ensureLoaded() && changed(pokemon::evolvePokemon(*state_, slot, item));
+}
+bool PokemonService::resolveMove(uint8_t slot, uint8_t replace) {
+  return ensureLoaded() && changed(pokemon::resolveMove(*state_, slot, replace));
+}
+bool PokemonService::dismissWildEncounter(uint8_t slot) {
+  return ensureLoaded() && changed(pokemon::dismissWildEncounter(*state_, slot));
+}
+bool PokemonService::dismissRoadTrainer(uint8_t slot) {
+  return ensureLoaded() && changed(pokemon::dismissRoadTrainer(*state_, slot));
+}
+}  // namespace pokemon
+#endif

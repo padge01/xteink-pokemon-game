@@ -1,0 +1,186 @@
+#include <Arduino.h>
+#include <HalStorage.h>
+#include <Memory.h>
+#include <PokemonGame.h>
+#include <PokemonHooks.h>
+#include <PokemonService.h>
+#include <gtest/gtest.h>
+
+#include <fstream>
+
+namespace pokemon {
+namespace {
+struct PokemonServiceTest : testing::Test {
+  PokemonService service{42};
+  void SetUp() override { Storage = {}; }
+  void TearDown() override { EXPECT_FALSE(Storage.open); }
+  void legacy() {
+    std::ifstream file(LEGACY_FIXTURE, std::ios::binary);
+    auto& a = Storage.files["/.crosspoint/pokemon-a.bin"];
+    a.assign(std::istreambuf_iterator<char>(file), {});
+    ASSERT_EQ(a.size(), 192U);
+    Storage.files["/.crosspoint/pokemon-b.bin"] = a;
+  }
+};
+TEST_F(PokemonServiceTest, IdenticalReaderHooksAcrossFormatsAndWrap) {
+  testMillis = UINT32_MAX - 30000;
+  unsigned sessions = 0;
+  for (auto path : {"book.epub", "book.txt", "book.xtc"}) {
+    PokemonHooks::onReaderEnter(path);
+    PokemonHooks::onReaderPageTurn(true);
+    testMillis += 60000;
+    PokemonHooks::onReaderPageTurn(false);
+    testMillis += 60000;
+    PokemonHooks::onReaderPoll();
+    EXPECT_EQ(Storage.writes, sessions);
+    PokemonHooks::onReaderFlush();
+    PokemonHooks::onBeforeSleep();
+    PokemonHooks::onReaderExit();
+    ++sessions;
+    EXPECT_EQ(Storage.writes, sessions);
+    ASSERT_TRUE(pokemonService().state());
+    EXPECT_EQ(pokemonService().state()->bankedMinutes, sessions * 2);
+  }
+}
+TEST_F(PokemonServiceTest, CreditFractionsAcrossBooksAndBankBeforeStarting) {
+  service.onReaderEnter(0);
+  service.onReaderPageTurn(0);
+  ASSERT_TRUE(service.onReaderExit(30000));
+  EXPECT_EQ(Storage.writes, 0U);
+  service.onReaderEnter(100000);
+  service.onReaderPageTurn(100000);
+  ASSERT_TRUE(service.onBeforeSleep(310000));
+  ASSERT_TRUE(service.onReaderExit(999999));
+  EXPECT_EQ(Storage.writes, 1U);
+  PokemonService reboot(9);
+  EXPECT_FALSE(reboot.hasActiveSave());
+  ASSERT_TRUE(reboot.state());
+  EXPECT_EQ(reboot.state()->bankedMinutes, 4U);
+  ASSERT_TRUE(reboot.startNewGame(1, "Seed"));
+  EXPECT_EQ(reboot.state()->bankedMinutes, 0U);
+  EXPECT_EQ(reboot.state()->readingMinutes, 4U);
+  EXPECT_EQ(reboot.state()->party.members[0].totalXp, xpRequired(5) + 2);
+  EXPECT_FALSE(reboot.startNewGame(7));
+  EXPECT_EQ(Storage.writes, 2U);
+}
+TEST_F(PokemonServiceTest, FailedFlushRetriesWithoutCreditReplay) {
+  ASSERT_TRUE(service.startNewGame(4));
+  service.onReaderEnter(1);
+  service.onReaderPageTurn(1);
+  Storage.limit = 40;
+  EXPECT_FALSE(service.onBeforeSleep(600001));
+  EXPECT_TRUE(service.dirty());
+  EXPECT_EQ(service.state()->readingMinutes, 5U);
+  Storage.limit = SIZE_MAX;
+  ASSERT_TRUE(service.onReaderExit(700001));
+  EXPECT_FALSE(service.dirty());
+  EXPECT_EQ(Storage.writes, 3U);
+  PokemonService reboot(1);
+  ASSERT_TRUE(reboot.hasActiveSave());
+  EXPECT_EQ(reboot.state()->readingMinutes, 5U);
+}
+TEST_F(PokemonServiceTest, UnavailableAtEntryRetainsCreditUntilLoad) {
+  ASSERT_TRUE(service.startNewGame(4));
+  Storage.online = false;
+  PokemonService reboot(1);
+  reboot.onReaderEnter(10);
+  reboot.onReaderPageTurn(10);
+  EXPECT_FALSE(reboot.onReaderExit(120010));
+  Storage.online = true;
+  ASSERT_TRUE(reboot.flush());
+  ASSERT_TRUE(reboot.hasActiveSave());
+  EXPECT_EQ(reboot.state()->readingMinutes, 2U);
+}
+TEST_F(PokemonServiceTest, ImportRetryAndNewerSaveWin) {
+  legacy();
+  auto originals = Storage.files;
+  EXPECT_TRUE(service.hasLegacySave());
+  LegacySavePreview preview;
+  ASSERT_TRUE(service.peekLegacySave(preview));
+  EXPECT_EQ(preview.leadSpeciesId, 7);
+  EXPECT_EQ(Storage.writes, 0U);
+  Storage.corruptWrite = true;
+  EXPECT_FALSE(service.importLegacySave());
+  ASSERT_TRUE(service.state());
+  const auto iv = service.state()->party.members[0].iv;
+  Storage.corruptWrite = false;
+  ASSERT_TRUE(service.importLegacySave());
+  EXPECT_EQ(service.state()->party.members[0].iv, iv);
+  EXPECT_EQ(service.state()->party.count, 1);
+  service.onReaderEnter(0);
+  service.onReaderPageTurn(0);
+  ASSERT_TRUE(service.onReaderExit(120000));
+  PokemonService reboot(7);
+  EXPECT_FALSE(reboot.hasLegacySave());
+  EXPECT_FALSE(reboot.importLegacySave());
+  EXPECT_EQ(Storage.writes, 3U);
+  EXPECT_EQ(reboot.state()->readingMinutes, 2U);
+  for (auto& file : originals) EXPECT_EQ(Storage.files.at(file.first), file.second);
+}
+TEST_F(PokemonServiceTest, NewGameTakesPrecedenceOverLegacy) {
+  legacy();
+  ASSERT_TRUE(service.startNewGame(25));
+  PokemonService reboot(9);
+  EXPECT_FALSE(reboot.importLegacySave());
+  ASSERT_TRUE(reboot.state());
+  EXPECT_EQ(reboot.state()->starterSpeciesId, 25);
+  EXPECT_EQ(Storage.writes, 1U);
+}
+TEST_F(PokemonServiceTest, PauseReopenResumeAndForfeit) {
+  ASSERT_TRUE(service.startNewGame(7));
+  for (unsigned i = 0; i < 12; ++i) {
+    service.onReaderEnter(i * 300000);
+    service.onReaderPageTurn(i * 300000);
+    ASSERT_TRUE(service.onReaderExit((i + 1) * 300000));
+  }
+  ASSERT_GT(service.state()->wildCount, 0);
+  const auto count = service.pendingEventCount();
+  ASSERT_TRUE(service.startWild(0));
+  EXPECT_EQ(service.pendingEventCount(), count - 1);
+  ASSERT_TRUE(service.pauseBattle());
+  const auto& before = service.state()->savedBattle;
+  PokemonService reboot(1);
+  ASSERT_TRUE(reboot.resumeBattle());
+  EXPECT_EQ(reboot.state()->savedBattle.opponent.iv, before.opponent.iv);
+  EXPECT_EQ(reboot.state()->savedBattle.opponent.speciesId, before.opponent.speciesId);
+  EXPECT_FALSE(reboot.toggleCamp());
+  EXPECT_FALSE(reboot.startWild(0));
+  ASSERT_TRUE(service.resumeBattle());
+  ASSERT_TRUE(service.useMove(0).accepted);
+  ASSERT_TRUE(reboot.useMove(0).accepted);
+  EXPECT_EQ(service.state()->savedBattle.opponent.currentHp, reboot.state()->savedBattle.opponent.currentHp);
+  EXPECT_EQ(service.state()->party.members[0].hp, reboot.state()->party.members[0].hp);
+  ASSERT_TRUE(reboot.forfeitBattle());
+  ASSERT_TRUE(reboot.flush());
+  PokemonService again(6);
+  EXPECT_FALSE(again.resumeBattle());
+  EXPECT_TRUE(again.toggleCamp());
+}
+TEST_F(PokemonServiceTest, BadgeCountsActionableChoicesAndBothQueues) {
+  PokemonStore store;
+  auto state = makeUniqueNoThrow<PokemonState>();
+  ASSERT_TRUE(state);
+  uint32_t seed = 7;
+  ASSERT_TRUE(store.load(*state, seed));
+  RandomSource rng{nullptr, [](void*, uint32_t) { return 0U; }};
+  ASSERT_TRUE(startNewGame(*state, 25, rng));
+  state->bag.counts[3] = 1;
+  state->wild[0] = {19, 5, Gender::Male};
+  state->wildCount = 1;
+  state->trainers[0] = {9, TrainerClass::Hiker, 10};
+  state->trainerCount = 1;
+  ASSERT_TRUE(createRecord(state->party.members[1], 1, 30, rng));
+  state->party.count = 2;
+  markSpecies(state->seen, 1);
+  markSpecies(state->caught, 1);
+  state->party.members[1].pendingMoves = 3;
+  ASSERT_TRUE(store.save(*state, seed));
+  EXPECT_EQ(service.pendingEventCount(), 5);
+  ASSERT_TRUE(service.resolveMove(1, 4));
+  ASSERT_TRUE(service.resolveMove(1, 4));
+  EXPECT_EQ(service.pendingEventCount(), 4);
+  ASSERT_TRUE(service.evolvePokemon(0, EvolutionItem::ThunderStone));
+  EXPECT_EQ(service.pendingEventCount(), 3);
+}
+}  // namespace
+}  // namespace pokemon

@@ -228,6 +228,8 @@ add_subdirectory(pokemon_game)
 add_subdirectory(pokemon_tracker)
 add_subdirectory(pokemon_save_codec)
 add_subdirectory(pokemon_legacy_import)
+add_subdirectory(pokemon_store)
+add_subdirectory(pokemon_service)
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_http_policy)
@@ -288,4 +290,3 @@ add_subdirectory(xtc_parser)
 
 add_test(NAME EegoPanelIdleRegression
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/test/scripts/test_eego_panel_idle.py)
-add_subdirectory(pokemon_store)

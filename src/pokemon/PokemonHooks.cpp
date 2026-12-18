@@ -1,19 +1,28 @@
 #if defined(CROSSINK_ENABLE_POKEMON)
 #include "PokemonHooks.h"
 
+#include <Arduino.h>
 #include <Logging.h>
 #include <Memory.h>
 
+#include "PokemonService.h"
 #include "activities/pokemon/PokemonArtCheckActivity.h"
 
+namespace pokemon {
+PokemonService& pokemonService() {
+  static PokemonService service(millis());
+  return service;
+}
+}  // namespace pokemon
+
 namespace PokemonHooks {
-void onReaderEnter(const char* path) { LOG_DBG("PKMN", "Reader entered: %s", path); }
-void onReaderExit() { LOG_DBG("PKMN", "Reader exited"); }
-// Called every main-loop iteration. Keep this silent until there is work to poll.
-void onReaderPoll() {}
-void onReaderPageTurn(bool forward) { LOG_DBG("PKMN", "Page turn: %s", forward ? "forward" : "back"); }
-void onReaderFlush() { LOG_DBG("PKMN", "Reader flush"); }
-void onBeforeSleep() { LOG_DBG("PKMN", "Preparing for sleep"); }
+using pokemon::pokemonService;
+void onReaderEnter(const char*) { pokemonService().onReaderEnter(millis()); }
+void onReaderExit() { pokemonService().onReaderExit(millis()); }
+void onReaderPoll() { pokemonService().onReaderPoll(millis()); }
+void onReaderPageTurn(bool) { pokemonService().onReaderPageTurn(millis()); }
+void onReaderFlush() { pokemonService().onReaderFlush(millis()); }
+void onBeforeSleep() { pokemonService().onBeforeSleep(millis()); }
 
 std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input) {
   auto activity = makeUniqueNoThrow<PokemonArtCheckActivity>(renderer, input);
