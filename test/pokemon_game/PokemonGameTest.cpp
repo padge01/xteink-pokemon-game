@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+
 #include "PokemonGame.h"
 #include "PokemonTrainers.h"
 namespace {
@@ -172,6 +174,55 @@ TEST(PokemonGame, MultipleMoveChoicesAndLevelEvolution) {
   EXPECT_TRUE(isSpeciesMarked(s.caught, 2));
   EXPECT_EQ(p.hp, recordMaxHp(p));
   for (int id = 1; id <= 151; ++id) EXPECT_LE(learnsetFor(id).size(), 16u);
+}
+TEST(PokemonGame, ManagePartyWithoutStrandingPlayer) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_FALSE(deposit(s, 0));
+  ASSERT_TRUE(createRecord(s.box.members[0], 25, 11, low));
+  s.box.count = 1;
+  ASSERT_TRUE(withdraw(s, 0));
+  EXPECT_FALSE(withdraw(s, 0));
+  ASSERT_TRUE(setLead(s, 1));
+  EXPECT_EQ(s.party.members[0].speciesId, 25);
+  s.party.members[1].hp = 0;
+  EXPECT_FALSE(deposit(s, 0));
+  ASSERT_TRUE(deposit(s, 1));
+  EXPECT_EQ(s.box.members[0].speciesId, 4);
+  EXPECT_FALSE(swapPartyWithBox(s, 0, 0));
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(withdraw(s, 0));
+  s.savedBattle.kind = BattleKind::None;
+  s.box.count = BOX_SIZE;
+  s.box.members[BOX_SIZE - 1] = s.box.members[0];
+  ASSERT_TRUE(withdraw(s, BOX_SIZE - 1));
+  s.box.count = BOX_SIZE;
+  EXPECT_FALSE(deposit(s, 1));
+  s.party.count = PARTY_SIZE;
+  EXPECT_FALSE(withdraw(s, 0));
+}
+TEST(PokemonGame, MedicineOutsideBattle) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  auto& p = s.party.members[0];
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  p.hp = 0;
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  p.hp = recordMaxHp(p) - 1;
+  s.savedBattle.kind = BattleKind::Road;
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  s.savedBattle.kind = BattleKind::None;
+  EXPECT_FALSE(heal(s, BagItem::PokeBall, 0));
+  EXPECT_EQ(s.bag[BagItem::Potion], 2);
+  ASSERT_TRUE(heal(s, BagItem::Potion, 0));
+  EXPECT_EQ(p.hp, recordMaxHp(p));
+  EXPECT_EQ(s.bag[BagItem::Potion], 1);
+  p.status = Ailment::Burn;
+  s.bag[BagItem::FullRestore] = 1;
+  ASSERT_TRUE(heal(s, BagItem::FullRestore, 0));
+  EXPECT_EQ(p.status, Ailment::None);
 }
 TEST(PokemonGame, StoneSwapFlyAndForfeit) {
   PokemonState s;

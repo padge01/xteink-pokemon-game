@@ -44,6 +44,10 @@ class PokemonService {
   bool forfeitBattle();
   bool flyToArea(uint8_t area);
   bool toggleCamp();
+  bool setLead(uint8_t slot);
+  bool deposit(uint8_t slot);
+  bool withdraw(uint8_t boxSlot);
+  bool heal(BagItem item, uint8_t slot);
   bool swapPartyWithBox(uint8_t partySlot, uint8_t boxSlot);
   bool evolvePokemon(uint8_t slot, EvolutionItem item = EvolutionItem::None);
   bool resolveMove(uint8_t slot, uint8_t replace);

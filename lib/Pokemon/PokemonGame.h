@@ -22,6 +22,12 @@ bool startNewGame(PokemonState& state, uint16_t starter, const RandomSource& ran
 bool applyCreditedMinutes(PokemonState& state, uint32_t minutes, const RandomSource& random);
 bool flyToArea(PokemonState& state, uint8_t area);
 bool toggleCamp(PokemonState& state);
+bool setLead(PokemonState& state, uint8_t slot);
+bool deposit(PokemonState& state, uint8_t slot);
+bool withdraw(PokemonState& state, uint8_t boxSlot);
+// Battle callers pass the active fighter to synchronize its temporary status.
+bool applyMedicine(PokemonState& state, BagItem item, uint8_t slot, BattleCombatant* active);
+bool heal(PokemonState& state, BagItem item, uint8_t slot);
 bool swapPartyWithBox(PokemonState& state, uint8_t partySlot, uint8_t boxSlot);
 bool dismissWildEncounter(PokemonState& state, uint8_t slot);
 bool dismissRoadTrainer(PokemonState& state, uint8_t slot);

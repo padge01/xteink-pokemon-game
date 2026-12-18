@@ -126,6 +126,17 @@ TEST_F(PokemonServiceTest, NewGameTakesPrecedenceOverLegacy) {
   EXPECT_EQ(reboot.state()->starterSpeciesId, 25);
   EXPECT_EQ(Storage.writes, 1U);
 }
+TEST_F(PokemonServiceTest, LeavingCampPersists) {
+  ASSERT_TRUE(service.startNewGame(4));
+  ASSERT_TRUE(service.toggleCamp());
+  ASSERT_TRUE(service.flush());
+  ASSERT_TRUE(service.toggleCamp());
+  ASSERT_TRUE(service.dirty());
+  ASSERT_TRUE(service.flush());
+  PokemonService reboot(7);
+  ASSERT_TRUE(reboot.state());
+  EXPECT_FALSE(reboot.state()->map.camping);
+}
 TEST_F(PokemonServiceTest, PauseReopenResumeAndForfeit) {
   ASSERT_TRUE(service.startNewGame(7));
   for (unsigned i = 0; i < 12; ++i) {

@@ -257,29 +257,7 @@ BattleStep PokemonBattleSession::switchPokemon(uint8_t slot, const RandomSource&
 
 BattleStep PokemonBattleSession::useItem(BagItem item, uint8_t slot, const RandomSource& rng) {
   if (phase() != BattlePhase::AwaitingAction || slot >= s.party.count || !rng.below) return {};
-  if (item != BagItem::Potion && item != BagItem::SuperPotion && item != BagItem::HyperPotion &&
-      item != BagItem::FullRestore)
-    return {};
-  auto& p = s.party.members[slot];
-  const auto maxHp = recordMaxHp(p);
-  const bool onField = slot == b.playerSlot;
-  const bool cure = item == BagItem::FullRestore;
-  auto& count = s.bag[item];
-  if (!count || !p.hp || (p.hp == maxHp && (!cure || (onField ? b.player.status : p.status) == Ailment::None)))
-    return {};
-  --count;
-  p.hp = cure ? maxHp : std::min<int>(maxHp, p.hp + itemData(static_cast<uint8_t>(item))->effectValue);
-  if (cure) {
-    p.status = Ailment::None;
-    p.statusTurns = 0;
-  }
-  if (onField) {
-    b.player.currentHp = p.hp;
-    if (cure) {
-      b.player.status = Ailment::None;
-      b.player.statusTurns = b.player.toxicCounter = 0;
-    }
-  }
+  if (!applyMedicine(s, item, slot, slot == b.playerSlot ? &b.player : nullptr)) return {};
   return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng));
 }
 

@@ -267,10 +267,59 @@ bool flyToArea(PokemonState& s, uint8_t area) {
 }
 bool toggleCamp(PokemonState& s) {
   if (!s.starterSpeciesId || battling(s)) return false;
-  return toggleCamp(s.map);
+  toggleCamp(s.map);
+  return true;  // The service tracks accepted actions, including leaving camp.
+}
+bool applyMedicine(PokemonState& s, BagItem item, uint8_t slot, BattleCombatant* active) {
+  if (slot >= s.party.count) return false;
+  if (item != BagItem::Potion && item != BagItem::SuperPotion && item != BagItem::HyperPotion &&
+      item != BagItem::FullRestore)
+    return false;
+  auto& p = s.party.members[slot];
+  const auto maxHp = recordMaxHp(p);
+  const bool cure = item == BagItem::FullRestore;
+  auto& count = s.bag[item];
+  if (!count || !p.hp || (p.hp == maxHp && (!cure || (active ? active->status : p.status) == Ailment::None)))
+    return false;
+  --count;
+  p.hp = cure ? maxHp : std::min<int>(maxHp, p.hp + itemData(static_cast<uint8_t>(item))->effectValue);
+  if (cure) {
+    p.status = Ailment::None;
+    p.statusTurns = 0;
+  }
+  if (active) {
+    active->currentHp = p.hp;
+    if (cure) {
+      active->status = Ailment::None;
+      active->statusTurns = active->toxicCounter = 0;
+    }
+  }
+  return true;
+}
+bool heal(PokemonState& s, BagItem item, uint8_t slot) { return !battling(s) && applyMedicine(s, item, slot, nullptr); }
+bool setLead(PokemonState& s, uint8_t slot) {
+  if (battling(s) || !slot || slot >= s.party.count || !s.party.members[slot].hp) return false;
+  std::swap(s.party.members[0], s.party.members[slot]);
+  return true;
+}
+static bool ableWithout(const PokemonParty& party, uint8_t slot) {
+  for (uint8_t i = 0; i < party.count; ++i)
+    if (i != slot && party.members[i].hp) return true;
+  return false;
+}
+bool deposit(PokemonState& s, uint8_t slot) {
+  if (battling(s) || slot >= s.party.count || s.box.count >= BOX_SIZE || !ableWithout(s.party, slot)) return false;
+  s.box.members[s.box.count++] = s.party.members[slot];
+  return removeAt(s.party.members, s.party.count, slot);
+}
+bool withdraw(PokemonState& s, uint8_t slot) {
+  if (battling(s) || slot >= s.box.count || s.party.count >= PARTY_SIZE) return false;
+  s.party.members[s.party.count++] = s.box.members[slot];
+  return removeAt(s.box.members, s.box.count, slot);
 }
 bool swapPartyWithBox(PokemonState& s, uint8_t slot, uint8_t boxSlot) {
   if (battling(s) || slot >= s.party.count || boxSlot >= s.box.count) return false;
+  if (!s.box.members[boxSlot].hp && !ableWithout(s.party, slot)) return false;
   std::swap(s.party.members[slot], s.box.members[boxSlot]);
   return true;
 }

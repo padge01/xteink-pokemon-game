@@ -149,6 +149,12 @@ bool PokemonService::forfeitBattle() {
 }
 bool PokemonService::flyToArea(uint8_t area) { return ensureLoaded() && changed(pokemon::flyToArea(*state_, area)); }
 bool PokemonService::toggleCamp() { return ensureLoaded() && changed(pokemon::toggleCamp(*state_)); }
+bool PokemonService::setLead(uint8_t slot) { return ensureLoaded() && changed(pokemon::setLead(*state_, slot)); }
+bool PokemonService::deposit(uint8_t slot) { return ensureLoaded() && changed(pokemon::deposit(*state_, slot)); }
+bool PokemonService::withdraw(uint8_t slot) { return ensureLoaded() && changed(pokemon::withdraw(*state_, slot)); }
+bool PokemonService::heal(BagItem item, uint8_t slot) {
+  return ensureLoaded() && changed(pokemon::heal(*state_, item, slot));
+}
 bool PokemonService::swapPartyWithBox(uint8_t slot, uint8_t box) {
   return ensureLoaded() && changed(pokemon::swapPartyWithBox(*state_, slot, box));
 }
