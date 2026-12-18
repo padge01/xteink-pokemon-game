@@ -17,6 +17,7 @@ PokemonService& pokemonService() {
 
 namespace PokemonHooks {
 using pokemon::pokemonService;
+uint16_t pendingEventCount() { return pokemonService().pendingEventCount(); }
 void onReaderEnter(const char*) { pokemonService().onReaderEnter(millis()); }
 void onReaderExit() { pokemonService().onReaderExit(millis()); }
 void onReaderPoll() { pokemonService().onReaderPoll(millis()); }

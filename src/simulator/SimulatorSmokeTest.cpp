@@ -3025,7 +3025,7 @@ struct ScreenCalibrationSmokeTest {
       ui->begin(books, true, !empty, 35);
       for (unsigned rotation = 0; rotation < 4; ++rotation) {
         renderer.setOrientation(static_cast<GfxRenderer::Orientation>(rotation));
-        std::array<freeink::ui::Rect, CoverGridHomeUi::MAX_BOOKS + 5> baseline{};
+        std::array<freeink::ui::Rect, CoverGridHomeUi::MAX_BOOKS + CoverGridHomeUi::MAX_TABS> baseline{};
         for (const auto& corners : {std::array<uint8_t, 2>{{0, 0}}, std::array<uint8_t, 2>{{96, 0}},
                                     std::array<uint8_t, 2>{{0, 96}}, std::array<uint8_t, 2>{{96, 96}}}) {
           ScreenInsets insets{{{16, 8, 16, 8}}};
@@ -3033,14 +3033,14 @@ struct ScreenCalibrationSmokeTest {
           renderer.setViewableInsets(insets);
           renderer.clearScreen();
           ui->render();
-          std::array<bool, CoverGridHomeUi::MAX_BOOKS + 5> seen{};
+          std::array<bool, CoverGridHomeUi::MAX_BOOKS + CoverGridHomeUi::MAX_TABS> seen{};
           const bool initial = corners[0] == 0 && corners[1] == 0;
           const auto rotated = insets.corners(rotation);
           for (int y = 0; y < renderer.getScreenHeight(); y += 4) {
             for (int x = 0; x < renderer.getScreenWidth(); x += 4) {
               freeink::ui::Interaction hit;
               if (!ui->app.hitPublished(x, y, 1, hit)) continue;
-              if (hit.value < 0 || hit.value >= static_cast<int>(books.size() + 5)) {
+              if (hit.value < 0 || hit.value >= static_cast<int>(books.size() + CoverGridHomeUi::MAX_TABS)) {
                 valid = false;
                 continue;
               }
@@ -3057,7 +3057,7 @@ struct ScreenCalibrationSmokeTest {
               }
             }
           }
-          for (size_t i = 0; i < books.size() + 5; ++i) valid &= seen[i];
+          for (size_t i = 0; i < books.size() + CoverGridHomeUi::MAX_TABS; ++i) valid &= seen[i];
           capture(std::string("cover-grid-corners-") + (empty ? "empty-" : "books-") + std::to_string(rotation) + "-" +
                   std::to_string(corners[0]) + "-" + std::to_string(corners[1]));
         }

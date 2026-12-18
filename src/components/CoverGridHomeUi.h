@@ -14,6 +14,11 @@
 class CoverGridHomeUi final : public UiAppHost<16, 1> {
  public:
   using UiScreen = UiAppHost<16, 1>::Screen;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  static constexpr int MAX_TABS = 6;
+#else
+  static constexpr int MAX_TABS = 5;
+#endif
   static constexpr int THUMB_HEIGHT = 400;
   static constexpr int GRID_COLUMNS = 3;
   static constexpr int GRID_ROWS = 2;
@@ -62,5 +67,5 @@ class CoverGridHomeUi final : public UiAppHost<16, 1> {
   freeink::ui::CoverGridProps grid;
   freeink::ui::Rect gridBounds{};
   freeink::ui::TabBarProps tabs;
-  std::array<freeink::ui::TabItem, 5> tabItems;
+  std::array<freeink::ui::TabItem, MAX_TABS> tabItems;
 };

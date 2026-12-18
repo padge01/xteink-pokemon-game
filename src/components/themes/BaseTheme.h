@@ -182,6 +182,9 @@ enum UIIcon {
   Hotspot,
   Chart,
   BookCheck,
+#if defined(CROSSINK_ENABLE_POKEMON)
+  Pokemon,
+#endif
   Plugins
 };
 

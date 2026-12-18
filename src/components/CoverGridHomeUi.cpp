@@ -1,5 +1,8 @@
 #include "CoverGridHomeUi.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "components/pokemon/PokemonHomeIcon.h"
+#endif
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalScreenCalibration.h>
@@ -251,10 +254,14 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
 }
 
 void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
-  static constexpr const freeink::Icon* ICONS[] = {&icon_folder_32, &icon_landmark_32, &icon_puzzle_32,
-                                                   &icon_lyra_transfer_32, &icon_lyra_settings_32};
+  static constexpr const freeink::Icon* ICONS[] = {
+      &icon_folder_32,    &icon_landmark_32, &icon_puzzle_32, &icon_lyra_transfer_32, &icon_lyra_settings_32,
+#if defined(CROSSINK_ENABLE_POKEMON)
+      &pokemon::homeIcon,
+#endif
+  };
   int count = 0;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < static_cast<int>(std::size(ICONS)); ++i) {
     if (i == 2 && !hasPlugins) continue;
     auto& tab = tabItems[count];
     tab.value = books->size() + count;
@@ -273,7 +280,12 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
     const int index = tab.value - static_cast<int>(self.books->size());
     const int icon = !self.hasPlugins && index >= 2 ? index + 1 : index;
+#if defined(CROSSINK_ENABLE_POKEMON)
+    const auto& bitmap = *ICONS[icon];
+    drawLucideIcon(self.renderer, bitmap, iconRect.x + (32 - bitmap.w) / 2, iconRect.y + (32 - bitmap.h) / 2);
+#else
     drawLucideIcon(self.renderer, *ICONS[icon], iconRect.x, iconRect.y);
+#endif
     return true;
   };
   tabs.tabStyles.normal.background = fui::Paint::solid(fui::Color::White);

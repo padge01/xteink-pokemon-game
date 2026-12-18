@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cstdint>
+
 #include "activities/Activity.h"
 
 namespace PokemonHooks {
 #if defined(CROSSINK_ENABLE_POKEMON)
+uint16_t pendingEventCount();
 // The reader owns the path. It is valid only for the duration of this call.
 void onReaderEnter(const char* path);
 void onReaderExit();

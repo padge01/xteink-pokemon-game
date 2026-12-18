@@ -56,6 +56,7 @@ class HomeActivity final : public Activity {
   bool hasBookmarks = false;
   bool hasClippings = false;
   bool hasPlugins = false;
+  int coverGridTabCount() const { return CoverGridHomeUi::MAX_TABS - 1 + hasPlugins; }
   bool minimalMenuOpen = false;
   bool minimalSuppressInitialFrontRelease = false;
   bool homeBookSwapLongPressHandled = false;

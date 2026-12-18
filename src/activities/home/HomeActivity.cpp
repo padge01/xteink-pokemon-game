@@ -76,6 +76,18 @@ enum class HomeMenuAction {
   Settings,
 };
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+// Only one Home is active. The menu builders borrow this label until the next entry.
+char pokemonLabel[48];
+void refreshPokemonLabel() {
+  const auto count = PokemonHooks::pendingEventCount();
+  if (count) {
+    snprintf(pokemonLabel, sizeof(pokemonLabel), tr(STR_POKEMON_PENDING_FORMAT), tr(STR_POKEMON), count);
+  } else {
+    snprintf(pokemonLabel, sizeof(pokemonLabel), "%s", tr(STR_POKEMON));
+  }
+}
+#endif
 struct HomeMenuEntry {
   const char* label;
   UIIcon icon;
@@ -264,7 +276,7 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
   }
 
 #if defined(CROSSINK_ENABLE_POKEMON)
-  items.push({tr(STR_POKEMON), UIIcon::Plugins, HomeMenuAction::Pokemon});
+  items.push({pokemonLabel, UIIcon::Pokemon, HomeMenuAction::Pokemon});
 #endif
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
@@ -295,7 +307,7 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
   }
 
 #if defined(CROSSINK_ENABLE_POKEMON)
-  items.push({tr(STR_POKEMON), UIIcon::Plugins, HomeMenuAction::Pokemon});
+  items.push({pokemonLabel, UIIcon::Pokemon, HomeMenuAction::Pokemon});
 #endif
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
   return items;
@@ -528,7 +540,7 @@ static_assert(HomeActivity::kMaxCachedBooks >= LyraCarouselMetrics::values.homeR
               "kMaxCachedBooks must cover all carousel slots");
 
 int HomeActivity::getMenuItemCount() const {
-  if (coverGridUi) return static_cast<int>(recentBooks.size()) + (4 + hasPlugins);
+  if (coverGridUi) return static_cast<int>(recentBooks.size()) + coverGridTabCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
   int count = 4;  // File Browser, Library, File transfer, Settings
 #if defined(CROSSINK_ENABLE_POKEMON)
@@ -827,6 +839,9 @@ void HomeActivity::onEnter() {
   }
 
   Activity::onEnter();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  refreshPokemonLabel();
+#endif
 
   hasPlugins = SETTINGS.pluginsEnabled != 0;
   if (UITheme::hasCoverGridHome()) {
@@ -1565,10 +1580,10 @@ void HomeActivity::loop() {
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&] { cycleBand(0, bookCount, -1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { cycleBand(0, bookCount, 1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, &cycleBand] {
-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, -1);
+      cycleBand(static_cast<int>(recentBooks.size()), coverGridTabCount(), -1);
     });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, &cycleBand] {
-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, 1);
+      cycleBand(static_cast<int>(recentBooks.size()), coverGridTabCount(), 1);
     });
     return;
   }
@@ -2143,6 +2158,9 @@ void HomeActivity::activateCoverGridSelection() {
     return;
   }
   const int tab = selectorIndex - static_cast<int>(recentBooks.size());
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (tab == coverGridTabCount() - 1) return onPokemonOpen();
+#endif
   switch (tab) {
     case 0:
       onFileBrowserOpen();
@@ -2483,7 +2501,11 @@ void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
 #if defined(CROSSINK_ENABLE_POKEMON)
 void HomeActivity::onPokemonOpen() {
   auto activity = PokemonHooks::createPokemonActivity(renderer, mappedInput);
-  if (activity) startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
+  if (activity)
+    startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+      refreshPokemonLabel();
+      requestUpdate();
+    });
 }
 #endif
 

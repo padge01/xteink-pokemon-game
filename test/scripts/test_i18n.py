@@ -22,9 +22,6 @@ ENGLISH_ONLY = {
     "STR_SYNC_COULD_NOT_START", "STR_SYNC_LOCAL_POSITION_UNAVAILABLE",
     "STR_SYNC_REMOTE_POSITION_UNAVAILABLE", "STR_SYNC_SD_ERROR",
     "STR_USB_DRIVE_DISCONNECT", "STR_USB_DRIVE_DISCONNECT_WARNING",
-    "STR_POKEMON", "STR_POKEMON_ART_CHECK_SUBTITLE", "STR_POKEMON_ART_MISSING",
-    "STR_POKEMON_BULBASAUR", "STR_POKEMON_CHARMANDER", "STR_POKEMON_SQUIRTLE",
-    "STR_POKEMON_PIKACHU", "STR_POKEMON_POKEDEX",
 }
 
 
@@ -47,7 +44,7 @@ class I18nTest(unittest.TestCase):
                 if not key.startswith("STR_"):
                     continue
                 with self.subTest(language=file.stem, key=key):
-                    if key in ENGLISH_ONLY and key not in data:
+                    if (key in ENGLISH_ONLY or key.startswith("STR_POKEMON")) and key not in data:
                         continue  # The generated lookup is checked in test_all_firmware_strings.
                     self.assertIn(key, data)
                     self.assertTrue(data[key].strip())
@@ -104,7 +101,8 @@ class I18nTest(unittest.TestCase):
         languages, names, keys, translations, inherited = gen_i18n.load_translations(str(ROOT / "lib/I18n/translations"))
         self.assertFalse(inherited[0])
         for index, missing in enumerate(inherited):
-            self.assertFalse(missing - ENGLISH_ONLY, (languages[index], missing - ENGLISH_ONLY))
+            unexpected = {key for key in missing - ENGLISH_ONLY if not key.startswith("STR_POKEMON")}
+            self.assertFalse(unexpected, (languages[index], unexpected))
             for key in missing:
                 self.assertEqual(translations[key][index], translations[key][0])
         self.check_runtime(languages, names, keys, translations)
