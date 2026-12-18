@@ -1,0 +1,28 @@
+#pragma once
+#include "PokemonState.h"
+
+namespace pokemon {
+constexpr uint8_t READING_MINUTES_PER_XP = 2;
+constexpr uint8_t ENCOUNTER_CHECK_MINUTES = 15;
+constexpr uint8_t TRAINER_CHECK_MINUTES = 30;
+constexpr uint16_t xpRequired(uint8_t level) {
+  const uint32_t n = level == 0 ? 0 : level - 1;
+  return 10 * n + 3 * n * n / 4;
+}
+uint16_t recordMaxHp(const PokemonRecord& record);
+void healParty(PokemonParty& party);
+bool createRecord(PokemonRecord& record, uint16_t speciesId, uint8_t level, const RandomSource& random);
+void grantXp(PokemonRecord& record, uint32_t xp);
+uint8_t waitingMove(const PokemonRecord& record);
+// Replace slot 0..3 or pass BATTLE_MOVE_SLOTS to skip.
+bool resolveMove(PokemonState& state, uint8_t partySlot, uint8_t replaceSlot);
+bool evolvePokemon(PokemonState& state, uint8_t partySlot, EvolutionItem item = EvolutionItem::None);
+bool startNewGame(PokemonState& state, uint16_t starter, const RandomSource& random, const char* nickname = nullptr);
+bool applyCreditedMinutes(PokemonState& state, uint32_t minutes, const RandomSource& random);
+bool flyToArea(PokemonState& state, uint8_t area);
+bool toggleCamp(PokemonState& state);
+bool swapPartyWithBox(PokemonState& state, uint8_t partySlot, uint8_t boxSlot);
+bool dismissWildEncounter(PokemonState& state, uint8_t slot);
+bool dismissRoadTrainer(PokemonState& state, uint8_t slot);
+bool forfeitSavedBattle(PokemonState& state);
+}  // namespace pokemon
