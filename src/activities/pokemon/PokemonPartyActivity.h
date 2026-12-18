@@ -10,6 +10,7 @@ class PokemonPartyActivity final : public PokemonScreen {
   int count() const override;
   void back() override;
   void details();
+  void stats(const PokemonRecord& p);
   const char* label(Action action) const;
   void choose() override;
   void paint() override;

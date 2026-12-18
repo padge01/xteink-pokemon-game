@@ -12,6 +12,17 @@ void upper(char* dest, size_t size, const char* name) {
   snprintf(dest, size, "%s", name);
   for (; *dest; ++dest) *dest = toupper(static_cast<unsigned char>(*dest));
 }
+void displayName(char* dest, size_t size, const PokemonRecord& p) {
+  if (p.nickname[0])
+    snprintf(dest, size, "%s", p.nickname);
+  else
+    upper(dest, size, speciesData(p.speciesId)->name);
+}
+unsigned markedCount(const PokedexBits& bits) {
+  unsigned total = 0;
+  for (uint16_t id = 1; id <= KANTO_SPECIES_COUNT; ++id) total += isSpeciesMarked(bits, id);
+  return total;
+}
 bool drawSleepCard(GfxRenderer& renderer, const PokemonState& state) {
   // The Hub may already be gone. Keep the tile cache and scanlines off the sleep stack.
   auto ui = makeUniqueNoThrow<PokemonGbUi>(renderer);
@@ -29,16 +40,14 @@ bool drawSleepCard(GfxRenderer& renderer, const PokemonState& state) {
     ui->center(mid - 72, tr(STR_POKEMON_ART_MISSING));
 
   char line[64];
-  upper(line, sizeof(line), speciesData(lead.speciesId)->name);
-  ui->center(mid + 112, lead.nickname[0] ? lead.nickname : line, 4);
+  displayName(line, sizeof(line), lead);
+  ui->center(mid + 112, line, 4);
   snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), lead.level);
   ui->center(mid + 166, line, 3);
   upper(line, sizeof(line), kantoArea(state.map.area)->name);
   ui->center(mid + 234, line);
-  unsigned caught = 0;
-  for (uint16_t id = 1; id <= KANTO_SPECIES_COUNT; ++id) caught += isSpeciesMarked(state.caught, id);
   snprintf(line, sizeof(line), tr(STR_POKEMON_SLEEP_STATS_FORMAT),
-           std::min<unsigned>(state.battleProgress, GYM_TOWN_COUNT), caught);
+           std::min<unsigned>(state.battleProgress, GYM_TOWN_COUNT), markedCount(state.caught));
   const int y = ui->h - 86;
   renderer.fillRect(24, y, ui->w - 48, 48);
   ui->text(ui->w / 2, y + 16, line, 2, Align::Center, ui->w - 64, false);
@@ -71,7 +80,8 @@ void PokemonScreen::move(int delta) {
 void PokemonScreen::loop() {
   using Button = MappedInputManager::Button;
   const bool cancel = mappedInput.wasReleased(Button::Back), ok = mappedInput.wasReleased(Button::Confirm);
-  const int delta = direction(mappedInput);
+  const bool page = mappedInput.wasReleased(Button::Up) || mappedInput.wasReleased(Button::Down);
+  const int delta = direction(mappedInput) * (page ? pageStep() : 1);
   if (!cancel && !ok && !delta) return;
   RenderLock lock(*this);
   if (notice)
@@ -121,6 +131,7 @@ const char* PokemonScreen::status(Ailment value) {
       return nullptr;
   }
 }
+const char* PokemonScreen::condition(const PokemonRecord& p) { return p.hp ? status(p.status) : tr(STR_POKEMON_FNT); }
 const char* PokemonScreen::typeName(PokemonType value) {
   switch (value) {
     case PokemonType::Normal:
@@ -165,10 +176,9 @@ void PokemonScreen::partyList(int slot, bool prompts) {
     if (i == slot) ui.cursor(22, y + 16);
     ui.art.drawScaled(renderer, pokemonSpeciesArtPath(p.speciesId, false, line, sizeof(line)), Rect{44, y - 7, 80, 60},
                       2);
-    upper(line, sizeof(line), speciesData(p.speciesId)->name);
-    ui.text(136, y, p.nickname[0] ? p.nickname : line, 2, Align::Left, ui.w - 316);
-    const char* tag = !p.hp ? tr(STR_POKEMON_FNT) : status(p.status);
-    ui.text(ui.w - 122, y, tag, 2, Align::Right, 52);
+    displayName(line, sizeof(line), p);
+    ui.text(136, y, line, 2, Align::Left, ui.w - 316);
+    ui.text(ui.w - 122, y, condition(p), 2, Align::Right, 52);
     level(ui.w - 24, y, p.level);
     int hp = recordMaxHp(p);
     ui.hp(136, y + 32, ui.w - 154, p.hp, hp);
@@ -177,6 +187,22 @@ void PokemonScreen::partyList(int slot, bool prompts) {
     if (prompts && (p.pendingMoves || ready(p)))
       ui.text(136, y + 57, p.pendingMoves ? tr(STR_POKEMON_NEW_MOVE) : tr(STR_POKEMON_EVOLVE));
   }
+}
+void PokemonScreen::profile(const PokemonRecord& p) {
+  const auto& species = *speciesData(p.speciesId);
+  const bool named = p.nickname[0];
+  char line[40];
+  ui.art.front(renderer, p.speciesId, Rect{20, 66, 180, 180}, 3);
+  displayName(line, sizeof(line), p);
+  ui.text(208, named ? 78 : 92, line, 2, Align::Left, ui.w - 232);
+  if (named) {
+    upper(line, sizeof(line), species.name);
+    ui.text(208, 107, line, 2, Align::Left, ui.w - 232);
+  }
+  snprintf(line, sizeof(line), tr(STR_POKEMON_NUMBER_LEVEL_FORMAT), p.speciesId, p.level);
+  ui.text(208, named ? 142 : 136, line);
+  ui.text(208, 180, typeName(species.primaryType));
+  if (species.secondaryType != PokemonType::None) ui.text(208, 210, typeName(species.secondaryType));
 }
 void PokemonScreen::itemRow(int y, int id, bool active) {
   char line[32];

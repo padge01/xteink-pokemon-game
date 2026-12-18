@@ -81,6 +81,7 @@ int PokemonBattleActivity::count() const {
       return moveCount;
     case View::Items:
       return items.size;
+    case View::Target:
     case View::Switch:
       return state.party.count;
     default:
@@ -133,7 +134,10 @@ void PokemonBattleActivity::command() {
 void PokemonBattleActivity::back() {
   if (view == View::ConfirmForfeit)
     show(View::Resume);
-  else if (view == View::Moves || view == View::Items || (view == View::Switch && phase != BattlePhase::MustSwitch))
+  else if (view == View::Target) {
+    view = View::Items;
+    selected = item;
+  } else if (view == View::Moves || view == View::Items || (view == View::Switch && phase != BattlePhase::MustSwitch))
     command();
   else
     finish();
@@ -201,6 +205,12 @@ void PokemonBattleActivity::choose() {
           }
       }
       break;
+    case View::Items:
+      if (static_cast<BagItem>(items.ids[selected]) <= BagItem::UltraBall) break;
+      item = selected;
+      view = View::Target;
+      selected = battle.playerSlot;
+      return;
     default:
       break;
   }
@@ -237,6 +247,8 @@ void PokemonBattleActivity::act() {
   const auto& record = state.party.members[player];
   const auto xp = record.totalXp;
   const auto lv = record.level;
+  const auto partySize = state.party.count;
+  const auto foeSlot = battle.foeSlot;
   BattleStep step;
   const char* action = nullptr;
   if (view == View::Moves)
@@ -245,16 +257,19 @@ void PokemonBattleActivity::act() {
     step = service.switchPokemon(selected);
     action = tr(STR_POKEMON_SWITCHED);
   } else if (view == View::Items) {
-    auto item = static_cast<BagItem>(items.ids[selected]);
-    bool ball = item <= BagItem::UltraBall;
-    step = ball ? service.throwBall(item) : service.useItem(item, player);
-    action = ball ? tr(STR_POKEMON_BROKE_FREE) : tr(STR_POKEMON_HEALED);
+    step = service.throwBall(static_cast<BagItem>(items.ids[selected]));
+    action = tr(STR_POKEMON_BROKE_FREE);
+  } else if (view == View::Target) {
+    step = service.useItem(static_cast<BagItem>(items.ids[item]), selected);
+    action = tr(STR_POKEMON_HEALED);
   } else {
     step = service.run();
     action = tr(STR_POKEMON_NO_ESCAPE);
   }
   if (!step.accepted) {
-    notice = view == View::Moves ? tr(STR_POKEMON_NO_PP) : tr(STR_POKEMON_UNAVAILABLE);
+    notice = view == View::Moves    ? tr(STR_POKEMON_NO_PP)
+             : view == View::Target ? tr(STR_POKEMON_NO_EFFECT)
+                                    : tr(STR_POKEMON_UNAVAILABLE);
     return;
   }
   phase = step.phase;
@@ -271,11 +286,25 @@ void PokemonBattleActivity::act() {
       snprintf(lines[0], sizeof(lines[0]), "%s", name);
   }
   describe(3, step.turn.opponent, other, true);
+  const bool nextFoe = active && battle.foeSlot != foeSlot;
   if (record.totalXp > xp) {
     snprintf(lines[3], sizeof(lines[0]), tr(STR_POKEMON_GAIN_FORMAT), record.totalXp - xp);
-    snprintf(lines[4], sizeof(lines[0]),
-             lv < record.level ? tr(STR_POKEMON_LEVEL_UP_FORMAT) : tr(STR_POKEMON_LEVEL_FORMAT), record.level);
+    lines[4][0] = 0;
+    if (lv < record.level)
+      snprintf(lines[4], sizeof(lines[0]), tr(STR_POKEMON_LEVEL_UP_FORMAT), record.level);
+    else if (!nextFoe)
+      snprintf(lines[4], sizeof(lines[0]), tr(STR_POKEMON_LEVEL_FORMAT), record.level);
   }
+  if (nextFoe) {
+    // Keep a level-up and the hit's effect. The arena names the next foe too.
+    char* free = !lines[4][0] ? lines[4] : !lines[2][0] ? lines[2] : nullptr;
+    char name[24];
+    upper(name, sizeof(name), speciesData(battle.opponent.speciesId)->name);
+    if (free) snprintf(free, sizeof(lines[0]), tr(STR_POKEMON_NEXT_FOE_FORMAT), name);
+  }
+  if (phase == BattlePhase::Caught)
+    snprintf(lines[2], sizeof(lines[0]), "%s",
+             state.party.count > partySize ? tr(STR_POKEMON_JOINED) : tr(STR_POKEMON_SENT_PC));
   if (active)
     command();
   else
@@ -380,6 +409,12 @@ void PokemonBattleActivity::picker() {
     partyList(selected);
     ui.center(ui.dialogue(96, nullptr, false) + 40,
               phase == BattlePhase::MustSwitch ? tr(STR_POKEMON_FAINTED) : tr(STR_POKEMON_CHOOSE_PARTY));
+  } else if (view == View::Target) {
+    ui.header(tr(STR_POKEMON_ITEM));
+    partyList(selected);
+    char line[48];
+    snprintf(line, sizeof(line), tr(STR_POKEMON_USE_FORMAT), itemData(items.ids[item])->name);
+    ui.center(ui.dialogue(96, nullptr, false) + 40, line);
   } else if (view == View::Items) {
     ui.header(tr(STR_POKEMON_ITEM));
     for (int i = 0; i < items.size; ++i) itemRow(110 + 72 * i, items.ids[i], selected == i);
@@ -431,8 +466,7 @@ void PokemonBattleActivity::result() {
   ui.center(408, name, 3);
   if (phase == BattlePhase::Caught) {
     const int top = ui.dialogue(160, nullptr, true);
-    ui.center(top + 40, lines[3]);
-    ui.center(top + 92, lines[4]);
+    for (int i = 0; i < 3; ++i) ui.center(top + 32 + 40 * i, lines[2 + i]);
   } else if (phase != BattlePhase::Fled)
     summary(48, ui.dialogue(208, nullptr, true), ui.w - 108);
 }

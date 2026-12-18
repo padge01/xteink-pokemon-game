@@ -14,9 +14,7 @@ class PokemonHubActivity final : public Activity {
   void saveError();
   GfxRenderer::Orientation previous = GfxRenderer::Portrait;
   int selection = 0;
-  uint16_t card = 0;
   int specials() const;
-  void nextCard(int step);
   void journey();
   void menu();
 

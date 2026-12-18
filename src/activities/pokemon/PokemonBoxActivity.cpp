@@ -5,10 +5,31 @@
 
 #include <algorithm>
 namespace pokemon {
+int PokemonBoxActivity::count() const {
+  switch (view) {
+    case View::List:
+      return state.box.count;
+    case View::Swap:
+      return state.party.count;
+    default:
+      return 2;
+  }
+}
+void PokemonBoxActivity::list() {
+  view = View::List;
+  selected = std::max(0, std::min(box, int(state.box.count) - 1));
+}
 void PokemonBoxActivity::back() {
-  if (box < 0) return finish();
-  selected = box;
-  box = -1;
+  switch (view) {
+    case View::List:
+      return finish();
+    case View::Actions:
+      return list();
+    default:
+      // Return to the row that opened this view.
+      selected = view == View::Release;
+      view = View::Actions;
+  }
 }
 void PokemonBoxActivity::choose() {
   if (!state.box.count) return;
@@ -16,46 +37,81 @@ void PokemonBoxActivity::choose() {
     notice = tr(STR_POKEMON_PAUSED);
     return;
   }
-  if (box >= 0) {
-    if (service.swapPartyWithBox(selected, box))
-      back();
-    else
-      notice = tr(STR_POKEMON_UNAVAILABLE);
-  } else if (state.party.count == PARTY_SIZE) {
-    box = selected;
-    selected = 0;
-  } else if (service.withdraw(selected))
-    selected = std::max(0, std::min(selected, int(state.box.count) - 1));
+  bool ok = false;
+  switch (view) {
+    case View::List:
+      box = selected;
+      return show(View::Actions);
+    case View::Actions:
+      if (selected) return show(View::Release);
+      if (!room()) return show(View::Swap);
+      ok = service.withdraw(box);
+      break;
+    case View::Release:
+      if (!selected) return back();
+      ok = service.releaseFromBox(box);
+      break;
+    case View::Swap:
+      ok = service.swapPartyWithBox(selected, box);
+      break;
+  }
+  if (ok)
+    list();
+  else
+    notice = tr(STR_POKEMON_UNAVAILABLE);
 }
 void PokemonBoxActivity::paint() {
   ui.header(tr(STR_POKEMON_PC));
-  if (box >= 0) {
-    partyList(selected);
-    char line[48];
-    snprintf(line, sizeof(line), tr(STR_POKEMON_SWAP_FORMAT), speciesData(state.box.members[box].speciesId)->name);
-    ui.center(ui.dialogue(96, nullptr, false) + 40, line);
-  } else if (!state.box.count)
+  char line[48], name[40];
+  if (!state.box.count) {
     ui.center(ui.h / 2, tr(STR_POKEMON_EMPTY));
-  else {
-    constexpr int page = 8;
-    const int start = selected / page * page;
-    char line[48];
-    for (int i = start; i < std::min(int(state.box.count), start + page); ++i) {
-      const auto& p = state.box.members[i];
-      const int y = 88 + (i - start) * 62;
-      if (i == selected) ui.cursor(24, y);
-      ui.art.drawScaled(renderer, pokemonSpeciesArtPath(p.speciesId, false, line, sizeof(line)),
-                        Rect{50, y - 8, 40, 30});
-      upper(line, sizeof(line), speciesData(p.speciesId)->name);
-      ui.text(116, y, line, 2, Align::Left, ui.w - 240);
-      level(ui.w - 32, y, p.level);
-    }
-    const int y = ui.dialogue(128, nullptr, false) + 56;
-    row(70, y, state.party.count < PARTY_SIZE ? tr(STR_POKEMON_WITHDRAW) : tr(STR_POKEMON_SWAP), true, ui.w - 250);
-    snprintf(line, sizeof(line), tr(STR_POKEMON_PAGE_FORMAT), 1 + start / page, (state.box.count + page - 1) / page);
-    ui.text(ui.w - 48, y, line, 2, Align::Right, 88);
+    ui.footer(nullptr, true);
+    return;
   }
-  ui.footer(state.box.count ? tr(STR_SELECT) : nullptr, true);
+  if (view != View::List) displayName(name, sizeof(name), state.box.members[box]);
+  switch (view) {
+    case View::List: {
+      constexpr int page = 8;
+      const int start = selected / page * page;
+      for (int i = start; i < std::min(int(state.box.count), start + page); ++i) {
+        const auto& p = state.box.members[i];
+        const int y = 88 + (i - start) * 62;
+        if (i == selected) ui.cursor(24, y);
+        ui.art.drawScaled(renderer, pokemonSpeciesArtPath(p.speciesId, false, line, sizeof(line)),
+                          Rect{50, y - 8, 40, 30});
+        displayName(line, sizeof(line), p);
+        ui.text(116, y, line, 2, Align::Left, ui.w - 240);
+        level(ui.w - 32, y, p.level);
+      }
+      const int y = ui.dialogue(128, nullptr, false) + 56;
+      ui.text(40, y, tr(STR_POKEMON_CHOOSE_PARTY), 2, Align::Left, ui.w - 168);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_PAGE_FORMAT), 1 + start / page, (state.box.count + page - 1) / page);
+      ui.text(ui.w - 40, y, line, 2, Align::Right, 88);
+      break;
+    }
+    case View::Actions: {
+      profile(state.box.members[box]);
+      const int y = ui.dialogue(160, nullptr, false) + 44;
+      row(72, y, room() ? tr(STR_POKEMON_WITHDRAW) : tr(STR_POKEMON_SWAP), !selected);
+      row(72, y + 54, tr(STR_POKEMON_RELEASE), selected);
+      break;
+    }
+    case View::Release: {
+      profile(state.box.members[box]);
+      const int y = ui.dialogue(208, nullptr, false);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_RELEASE_FORMAT), name);
+      ui.text(ui.w / 2, y + 40, line, 2, Align::Center, ui.w - 80);
+      row(72, y + 94, tr(STR_POKEMON_NO), !selected);
+      row(72, y + 144, tr(STR_POKEMON_YES), selected);
+      break;
+    }
+    case View::Swap:
+      partyList(selected);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_SWAP_FORMAT), name);
+      ui.text(ui.w / 2, ui.dialogue(96, nullptr, false) + 40, line, 2, Align::Center, ui.w - 80);
+      break;
+  }
+  ui.footer(tr(STR_SELECT), true);
 }
 }  // namespace pokemon
 #endif

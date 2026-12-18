@@ -88,17 +88,35 @@ void PokemonPartyActivity::choose() {
   view = View::Actions;
   back();
 }
+void PokemonPartyActivity::stats(const PokemonRecord& p) {
+  char line[24];
+  const int maxHp = recordMaxHp(p);
+  ui.hp(24, 260, ui.w - 216, p.hp, maxHp);
+  ui.text(ui.w - 204, 260, condition(p), 2, Align::Left, 48);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_HP_FORMAT), p.hp, maxHp);
+  ui.text(ui.w - 24, 260, line, 2, Align::Right, 120);
+
+  const auto& base = *baseStatsFor(p.speciesId);
+  const auto stat = [&](int column, int y, const char* label, uint8_t value, StatIndex index) {
+    const int x = column ? ui.w / 2 + 24 : 24;
+    ui.text(x, y, label);
+    snprintf(line, sizeof(line), "%u", battleWorkingStat(value, p.level, p.iv[static_cast<uint8_t>(index)]));
+    ui.text(x + ui.w / 2 - 48, y, line, 2, Align::Right, 64);
+  };
+  stat(0, 296, tr(STR_POKEMON_ATK), base.attack, StatIndex::Attack);
+  stat(1, 296, tr(STR_POKEMON_DEF), base.defense, StatIndex::Defense);
+  stat(0, 326, tr(STR_POKEMON_SPD), base.speed, StatIndex::Speed);
+  stat(1, 326, tr(STR_POKEMON_SPC), base.special, StatIndex::Special);
+
+  snprintf(line, sizeof(line), tr(STR_POKEMON_TOTAL_XP_FORMAT), p.totalXp);
+  ui.text(24, 362, line);
+  if (p.level < 100) snprintf(line, sizeof(line), tr(STR_POKEMON_NEXT_XP_FORMAT), xpRequired(p.level + 1) - p.totalXp);
+  ui.text(ui.w - 24, 362, p.level < 100 ? line : tr(STR_POKEMON_MAX_LEVEL), 2, Align::Right, 240);
+}
 void PokemonPartyActivity::details() {
   const auto& p = state.party.members[slot];
-  const auto& species = *speciesData(p.speciesId);
   char line[48];
-  ui.art.front(renderer, p.speciesId, Rect{20, 66, 180, 180}, 3);
-  upper(line, sizeof(line), species.name);
-  ui.text(208, 92, line, 2, Align::Left, ui.w - 232);
-  snprintf(line, sizeof(line), tr(STR_POKEMON_NUMBER_LEVEL_FORMAT), p.speciesId, p.level);
-  ui.text(208, 136, line);
-  ui.text(208, 180, typeName(species.primaryType));
-  ui.text(208, 210, species.secondaryType == PokemonType::None ? nullptr : typeName(species.secondaryType));
+  profile(p);
   if (view == View::Actions) {
     int y = ui.dialogue(256, nullptr, false) + 44;
     for (int i = 0; i < options; ++i) row(72, y + i * 50, label(actions[i]), selected == i);
@@ -109,10 +127,8 @@ void PokemonPartyActivity::details() {
     ui.center(284, tr(STR_POKEMON_REPLACE));
     upper(line, sizeof(line), moveData(waitingMove(p))->name);
     ui.center(322, line, 3);
-  } else {
-    snprintf(line, sizeof(line), tr(STR_POKEMON_TOTAL_XP_FORMAT), p.totalXp);
-    ui.center(300, line);
-  }
+  } else
+    stats(p);
   int top = ui.dialogue(320, nullptr, false);
   for (int i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
     const auto* m = moveData(p.moves[i].moveId);

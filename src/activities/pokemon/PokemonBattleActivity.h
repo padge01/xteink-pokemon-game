@@ -3,7 +3,7 @@
 #include "PokemonScreen.h"
 namespace pokemon {
 class PokemonBattleActivity final : public PokemonScreen {
-  enum class View { Queue, Resume, ConfirmForfeit, Menu, Moves, Items, Switch, Result } view = View::Queue;
+  enum class View { Queue, Resume, ConfirmForfeit, Menu, Moves, Items, Target, Switch, Result } view = View::Queue;
   BattleKind kind;
   uint8_t gym;
   const SavedBattle& battle;
@@ -11,6 +11,7 @@ class PokemonBattleActivity final : public PokemonScreen {
   BattlePhase phase = BattlePhase::Inactive;
   bool active = false;
   int moveCount = 0;
+  int item = 0;
   uint8_t slots[BATTLE_MOVE_SLOTS]{};
   uint16_t foe = 0;
   char lines[5][40]{};

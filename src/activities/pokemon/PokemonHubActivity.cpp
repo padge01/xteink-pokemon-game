@@ -13,6 +13,7 @@
 #include "PokemonGymsActivity.h"
 #include "PokemonMapActivity.h"
 #include "PokemonPartyActivity.h"
+#include "PokemonPokedexActivity.h"
 
 using namespace pokemon;
 
@@ -23,10 +24,6 @@ void PokemonHubActivity::openSelection() {
     sleepCard = PokemonStore::sleepCardEnabled();
     return;
   }
-  if (index == 2) {
-    nextCard(1);
-    return;
-  }
   // Only the visible child needs storage. It must survive render callbacks.
   std::unique_ptr<Activity> child;
   switch (index) {
@@ -35,6 +32,9 @@ void PokemonHubActivity::openSelection() {
       break;
     case 1:
       child = makeUniqueNoThrow<PokemonPartyActivity>(renderer, mappedInput, ui, *state);
+      break;
+    case 2:
+      child = makeUniqueNoThrow<PokemonPokedexActivity>(renderer, mappedInput, ui, *state);
       break;
     case 3:
       child = makeUniqueNoThrow<PokemonBagActivity>(renderer, mappedInput, ui, *state);
@@ -110,13 +110,6 @@ void PokemonHubActivity::onExit() {
 int PokemonHubActivity::specials() const {
   return state->savedBattle.kind != BattleKind::None ? 1 : (state->wildCount > 0) + (state->trainerCount > 0);
 }
-void PokemonHubActivity::nextCard(int step) {
-  for (int i = 0; i < KANTO_SPECIES_COUNT; ++i) {
-    card = (card + KANTO_SPECIES_COUNT - 1 + step) % KANTO_SPECIES_COUNT + 1;
-    if (isSpeciesMarked(state->caught, card)) return;
-  }
-  card = 0;
-}
 void PokemonHubActivity::loop() {
   using Button = MappedInputManager::Button;
   const bool back = mappedInput.wasReleased(Button::Back), confirm = mappedInput.wasReleased(Button::Confirm);
@@ -135,11 +128,6 @@ void PokemonHubActivity::loop() {
     }
     retrySave = false;
     message = nullptr;
-  } else if (card) {
-    if (back || confirm)
-      card = 0;
-    else
-      nextCard(delta);
   } else if (back) {
     finish();
     return;
@@ -192,7 +180,11 @@ void PokemonHubActivity::journey() {
   ui.hp(x, 264, ui.w - 32, lead.hp, maxHp);
   snprintf(line, sizeof(line), tr(STR_POKEMON_HP_FORMAT), lead.hp, maxHp);
   ui.text(ui.w - 32, 295, line, 2, Align::Right, 180);
-  snprintf(line, sizeof(line), tr(STR_POKEMON_BAG_FORMAT), state->bag[BagItem::PokeBall], state->bag[BagItem::Potion]);
+  const auto& bag = state->bag;
+  const unsigned balls = bag[BagItem::PokeBall] + bag[BagItem::GreatBall] + bag[BagItem::UltraBall];
+  const unsigned medicine =
+      bag[BagItem::Potion] + bag[BagItem::SuperPotion] + bag[BagItem::HyperPotion] + bag[BagItem::FullRestore];
+  snprintf(line, sizeof(line), tr(STR_POKEMON_BAG_FORMAT), balls, medicine);
   bool move = false, evolve = false;
   for (int i = 0; i < state->party.count; ++i) {
     const auto& p = state->party.members[i];
@@ -235,15 +227,10 @@ void PokemonHubActivity::menu() {
 }
 void PokemonHubActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  if (card && ui.art.card(renderer, card, Rect{0, 0, ui.w, ui.h})) {
-    renderer.displayBuffer();
-    return;
-  }
-  if (message || card) {
-    renderer.clearScreen();
+  if (message) {
     ui.header(tr(STR_POKEMON_TITLE));
     ui.box(Rect{16, ui.h / 2 - 56, ui.w - 32, 112});
-    ui.center(ui.h / 2 - 8, card ? tr(STR_POKEMON_ART_MISSING) : message);
+    ui.center(ui.h / 2 - 8, message);
     ui.footer(retrySave ? tr(STR_POKEMON_RETRY) : nullptr);
   } else if (state && state->starterSpeciesId) {
     ui.header(tr(STR_POKEMON_HUB));

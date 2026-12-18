@@ -3,8 +3,15 @@
 #include "PokemonScreen.h"
 namespace pokemon {
 class PokemonBoxActivity final : public PokemonScreen {
-  int box = -1;
-  int count() const override { return box < 0 ? state.box.count : state.party.count; }
+  enum class View { List, Actions, Release, Swap } view = View::List;
+  int box = 0;
+  bool room() const { return state.party.count < PARTY_SIZE; }
+  int count() const override;
+  void list();
+  void show(View next) {
+    view = next;
+    selected = 0;
+  }
   void back() override;
   void choose() override;
   void paint() override;
