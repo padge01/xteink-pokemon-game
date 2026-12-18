@@ -5,6 +5,7 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <cstring>
 
 #include "PokemonArtPath.h"
 
@@ -16,11 +17,6 @@ bool openPath(FsFile& file, const char* path) {
   return false;
 }
 }  // namespace
-
-bool PokemonArt::openSpecies(FsFile& file, uint16_t speciesId, bool hero) {
-  char path[64];
-  return openPath(file, pokemonSpeciesArtPath(speciesId, hero, path, sizeof(path)));
-}
 
 bool PokemonArt::openPokedex(FsFile& file, uint16_t speciesId, bool landscape) {
   char path[64];
@@ -54,6 +50,8 @@ bool PokemonArt::drawScaled(const GfxRenderer& renderer, const char* path, Rect 
 }
 
 bool PokemonArt::tiles(const char* path, uint8_t* output, int columns, int rows) {
+  if (!output || columns <= 0 || rows <= 0) return false;
+  memset(output, 0, columns * rows * 8);
   return read(nullptr, path, Rect{0, 0, columns * 8, rows * 8}, 1, output);
 }
 

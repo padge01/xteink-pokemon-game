@@ -6,7 +6,7 @@
 #include <Memory.h>
 
 #include "PokemonService.h"
-#include "activities/pokemon/PokemonArtCheckActivity.h"
+#include "activities/pokemon/PokemonHubActivity.h"
 
 namespace pokemon {
 PokemonService& pokemonService() {
@@ -26,8 +26,8 @@ void onReaderFlush() { pokemonService().onReaderFlush(millis()); }
 void onBeforeSleep() { pokemonService().onBeforeSleep(millis()); }
 
 std::unique_ptr<Activity> createPokemonActivity(GfxRenderer& renderer, MappedInputManager& input) {
-  auto activity = makeUniqueNoThrow<PokemonArtCheckActivity>(renderer, input);
-  if (!activity) LOG_ERR("PKMN", "Cannot allocate art check (%zu bytes)", sizeof(PokemonArtCheckActivity));
+  auto activity = makeUniqueNoThrow<PokemonHubActivity>(renderer, input);
+  if (!activity) LOG_ERR("PKMN", "Cannot allocate hub (%zu bytes)", sizeof(PokemonHubActivity));
   return activity;
 }
 }  // namespace PokemonHooks

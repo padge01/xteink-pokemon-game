@@ -1,4 +1,5 @@
 #pragma once
+#if defined(CROSSINK_ENABLE_POKEMON)
 
 #include <Bitmap.h>
 #include <HalStorage.h>
@@ -23,8 +24,10 @@ class PokemonArt {
   bool tiles(const char* path, uint8_t* output, int columns, int rows);
   bool front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale);
   bool card(const GfxRenderer& renderer, uint16_t id, Rect bounds);
-  static bool openSpecies(FsFile& file, uint16_t speciesId, bool hero);
+
+ private:
   static bool openPokedex(FsFile& file, uint16_t speciesId, bool landscape);
   bool draw(const GfxRenderer& renderer, FsFile& file, Rect bounds);
 };
 }  // namespace pokemon
+#endif
