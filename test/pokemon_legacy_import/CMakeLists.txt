@@ -1,0 +1,5 @@
+target_sources(pokemon_rules PRIVATE ${REPO_ROOT}/lib/Pokemon/PokemonLegacyImport.cpp)
+add_executable(PokemonLegacyImportTest PokemonLegacyImportTest.cpp)
+target_link_libraries(PokemonLegacyImportTest PRIVATE pokemon_rules crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(PokemonLegacyImportTest)
+target_compile_definitions(PokemonLegacyImportTest PRIVATE LEGACY_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pokemon-a.bin")

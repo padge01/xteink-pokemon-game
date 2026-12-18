@@ -1,0 +1,4 @@
+target_sources(pokemon_rules PRIVATE ${REPO_ROOT}/lib/Pokemon/PokemonSaveCodec.cpp)
+add_executable(PokemonSaveCodecTest PokemonSaveCodecTest.cpp)
+target_link_libraries(PokemonSaveCodecTest PRIVATE pokemon_rules crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(PokemonSaveCodecTest)
