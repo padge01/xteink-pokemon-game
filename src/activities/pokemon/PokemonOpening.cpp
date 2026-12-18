@@ -310,7 +310,7 @@ class PokemonLegacyNoticeActivity final : public Opening {
         status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_LEGACY_ERROR) : tr(STR_POKEMON_LEGACY_INCOMPATIBLE);
     ui.text(ui.w / 2, mid - 24, heading, 2, Align::Center, ui.w - 32);
     ui.text(ui.w / 2, mid + 24, tr(STR_POKEMON_SAFE), 2, Align::Center, ui.w - 32);
-    ui.footer(status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_RETRY) : tr(STR_POKEMON_NEW), true);
+    ui.footer(status == LegacySaveStatus::ReadError ? tr(STR_POKEMON_RETRY) : tr(STR_POKEMON_NEW), false);
   }
 };
 }  // namespace
