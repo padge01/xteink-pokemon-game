@@ -14,7 +14,15 @@ namespace pokemon {
 class PokemonArt {
   std::optional<Bitmap> bitmap;
 
+  // Shared 2-bpp decoded and padded source scanlines, including the wide lab table.
+  uint8_t decoded[128], raw[64];
+  bool read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas);
+
  public:
+  bool drawScaled(const GfxRenderer& renderer, const char* path, Rect bounds, int scale = 1);
+  bool tiles(const char* path, uint8_t* output, int columns, int rows);
+  bool front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale);
+  bool card(const GfxRenderer& renderer, uint16_t id, Rect bounds);
   static bool openSpecies(FsFile& file, uint16_t speciesId, bool hero);
   static bool openPokedex(FsFile& file, uint16_t speciesId, bool landscape);
   bool draw(const GfxRenderer& renderer, FsFile& file, Rect bounds);

@@ -48,5 +48,68 @@ bool PokemonArt::draw(const GfxRenderer& renderer, FsFile& file, Rect bounds) {
   if (!rendered) LOG_ERR("PKART", "Could not draw %dx%d BMP", w, h);
   return rendered;
 }
+
+bool PokemonArt::drawScaled(const GfxRenderer& renderer, const char* path, Rect bounds, int scale) {
+  return read(&renderer, path, bounds, scale, nullptr);
+}
+
+bool PokemonArt::tiles(const char* path, uint8_t* output, int columns, int rows) {
+  return read(nullptr, path, Rect{0, 0, columns * 8, rows * 8}, 1, output);
+}
+
+bool PokemonArt::read(const GfxRenderer* renderer, const char* path, Rect bounds, int scale, uint8_t* atlas) {
+  if (!path || scale < 1 || !Storage.exists(path)) return false;
+  FsFile file;
+  if (!openPath(file, path)) return false;
+  bitmap.emplace(file);
+  const auto stream = [&]() {
+    if (bitmap->parseHeaders() != BmpReaderError::Ok || !bitmap->is1Bit()) return false;
+    const int w = bitmap->getWidth(), h = bitmap->getHeight();
+    if (w > bounds.width / scale || h > bounds.height / scale || bitmap->getRowBytes() > static_cast<int>(sizeof(raw)))
+      return false;
+    if (atlas && (w != bounds.width || h != bounds.height)) return false;
+    const int left = bounds.x + (bounds.width - w * scale) / 2;
+    const int top = bounds.y + (bounds.height - h * scale) / 2;
+    for (int row = 0; row < h; ++row) {
+      if (bitmap->readNextRow(decoded, raw) != BmpReaderError::Ok) return false;
+      const int y = bitmap->isTopDown() ? row : h - 1 - row;
+      int start = -1;
+      for (int x = 0; x < w; ++x) {
+        const bool ink = !(decoded[x / 4] & (0x80 >> (2 * (x % 4))));
+        if (atlas) {
+          if (ink) atlas[y * (w / 8) + x / 8] |= 128 >> (x % 8);
+        } else {
+          if (ink && start < 0) start = x;
+          if (start >= 0 && (!ink || x == w - 1)) {
+            renderer->fillRect(left + start * scale, top + y * scale, (x - start + ink) * scale, scale);
+            start = -1;
+          }
+        }
+      }
+    }
+    return true;
+  };
+  const bool ok = stream();
+  bitmap.reset();
+  file.close();
+  if (!ok) LOG_ERR("PKART", "Invalid or oversized %s", path);
+  return ok;
+}
+
+bool PokemonArt::front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale) {
+  char path[48];
+  if (drawScaled(renderer, pokemonFrontArtPath(id, scale, path, sizeof(path)), bounds)) return true;
+  // All original heroes have a 120 by 90 canvas.
+  return drawScaled(renderer, pokemonSpeciesArtPath(id, true, path, sizeof(path)), bounds,
+                    std::min(bounds.width / 120, bounds.height / 90));
+}
+
+bool PokemonArt::card(const GfxRenderer& renderer, uint16_t id, Rect bounds) {
+  FsFile file;
+  if (!openPokedex(file, id, bounds.width > bounds.height)) return false;
+  const bool ok = draw(renderer, file, bounds);
+  file.close();
+  return ok;
+}
 }  // namespace pokemon
 #endif

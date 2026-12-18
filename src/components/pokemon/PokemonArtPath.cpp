@@ -35,6 +35,28 @@ const char* itemSlug(const EvolutionItem item) {
 
 }  // namespace
 
+const char* pokemonUiArtPath(UiArt asset) {
+  static constexpr const char* paths[] = {"/pokemon/ui/font.bmp",  "/pokemon/ui/frame.bmp",
+                                          "/pokemon/ui/oak.bmp",   "/pokemon/ui/pokeball.bmp",
+                                          "/pokemon/ui/table.bmp", "/pokemon/ui/table-small.bmp"};
+  const auto index = static_cast<size_t>(asset);
+  return index < sizeof(paths) / sizeof(*paths) ? paths[index] : nullptr;
+}
+
+const char* pokemonBackArtPath(uint16_t id, char* output, size_t size) {
+  if (!output || !size) return nullptr;
+  output[0] = 0;
+  if (!id || id > KANTO_SPECIES_COUNT) return nullptr;
+  return finishPath(output, size, std::snprintf(output, size, "/pokemon/backs/%03u.bmp", unsigned(id)));
+}
+
+const char* pokemonFrontArtPath(uint16_t id, int scale, char* output, size_t size) {
+  if (!output || !size) return nullptr;
+  output[0] = 0;
+  if (!id || id > KANTO_SPECIES_COUNT || scale < 3 || scale > 5) return nullptr;
+  return finishPath(output, size, std::snprintf(output, size, "/pokemon/ui/%03u-%d.bmp", unsigned(id), scale));
+}
+
 const char* pokemonSpeciesArtPath(const uint16_t speciesId, const bool hero, char* output, const size_t outputSize) {
   if (output == nullptr || outputSize == 0) return nullptr;
   output[0] = '\0';
