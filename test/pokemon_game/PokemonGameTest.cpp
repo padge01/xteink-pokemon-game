@@ -351,4 +351,53 @@ TEST(PokemonGame, StoneSwapFlyAndForfeit) {
   EXPECT_TRUE(flyToArea(s, 3));
   EXPECT_FALSE(s.map.camping);
 }
+TEST(PokemonGame, EvolutionSafetyGrantsDamagingMoveWithoutOverwriting) {
+  // Harden-only Metapod evolving into Butterfree past level 10 should get Confusion in an empty slot.
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 1, low));
+  auto& metapod = s.party.members[0];
+  metapod = {};
+  metapod.speciesId = 11;
+  metapod.level = 12;
+  metapod.totalXp = xpRequired(12);
+  metapod.gender = Gender::Male;
+  metapod.hp = recordMaxHp(metapod);
+  metapod.moves[0] = {106, moveData(106)->pp};  // Harden only
+  ASSERT_TRUE(evolvePokemon(s, 0));
+  EXPECT_EQ(s.party.members[0].speciesId, 12);
+  bool hasDamage = false;
+  for (const auto& m : s.party.members[0].moves) {
+    if (const auto* data = moveData(m.moveId); data && data->power > 0) hasDamage = true;
+  }
+  EXPECT_TRUE(hasDamage);
+  EXPECT_EQ(s.party.members[0].moves[0].moveId, 106);
+
+  // Teleport-only Abra with 4 non-damaging moves evolving into Kadabra should queue a damaging pendingMove.
+  auto& abra = s.party.members[0];
+  abra = {};
+  abra.speciesId = 63;
+  abra.level = 20;
+  abra.totalXp = xpRequired(20);
+  abra.gender = Gender::Male;
+  abra.hp = recordMaxHp(abra);
+  abra.moves[0] = {100, moveData(100)->pp};  // Teleport
+  abra.moves[1] = {106, moveData(106)->pp};  // Harden
+  abra.moves[2] = {45, moveData(45)->pp};    // Growl
+  abra.moves[3] = {39, moveData(39)->pp};    // Tail Whip
+  ASSERT_TRUE(evolvePokemon(s, 0));
+  EXPECT_EQ(s.party.members[0].speciesId, 64);
+  EXPECT_EQ(s.party.members[0].moves[0].moveId, 100);
+  const uint8_t pending = waitingMove(s.party.members[0]);
+  ASSERT_NE(pending, 0);
+  EXPECT_GT(moveData(pending)->power, 0);
+}
+TEST(PokemonGame, HugeBankedMinutesAreBounded) {
+  PokemonState s;
+  EXPECT_TRUE(applyCreditedMinutes(s, UINT32_MAX, {}));
+  EXPECT_EQ(s.bankedMinutes, MAX_BANKED_MINUTES);
+  s.bankedMinutes = UINT32_MAX;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_EQ(s.bankedMinutes, 0U);
+  EXPECT_EQ(s.readingMinutes, MAX_BANKED_MINUTES);
+}
 }  // namespace

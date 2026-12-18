@@ -222,6 +222,42 @@ bool resolveMove(PokemonState& s, uint8_t slot, uint8_t replace) {
   return true;
 }
 
+bool hasDamagingMove(const PokemonRecord& p) {
+  for (const auto& m : p.moves) {
+    if (const auto* data = moveData(m.moveId); data && data->power > 0) return true;
+  }
+  return false;
+}
+
+void ensureDamagingMoveOnEvolution(PokemonRecord& p) {
+  if (hasDamagingMove(p)) return;
+  const auto list = learnsetFor(p.speciesId);
+  size_t bestIndex = list.size();
+  uint8_t bestLevel = 0;
+  for (size_t i = 0; i < list.size() && i < 16; ++i) {
+    const auto& entry = list[i];
+    if (entry.level > p.level) continue;
+    const auto* data = moveData(entry.moveId);
+    if (!data || data->power == 0) continue;
+    if (bestIndex == list.size() || entry.level >= bestLevel) {
+      bestIndex = i;
+      bestLevel = entry.level;
+    }
+  }
+  if (bestIndex == list.size()) return;
+  const auto& entry = list[bestIndex];
+  BattleMoveSlot* empty = nullptr;
+  for (auto& slot : p.moves) {
+    if (slot.moveId == entry.moveId) return;
+    if (!slot.moveId && !empty) empty = &slot;
+  }
+  if (empty) {
+    *empty = {entry.moveId, moveData(entry.moveId)->pp};
+  } else {
+    p.pendingMoves |= 1U << bestIndex;
+  }
+}
+
 bool evolvePokemon(PokemonState& s, uint8_t slot, EvolutionItem item) {
   if (battling(s) || slot >= s.party.count) return false;
   auto& p = s.party.members[slot];
@@ -237,6 +273,7 @@ bool evolvePokemon(PokemonState& s, uint8_t slot, EvolutionItem item) {
     p.speciesId = rule.targetSpeciesId;
     refreshHp(p, oldMax);
     learnAtLevel(p);
+    ensureDamagingMoveOnEvolution(p);
     markSpecies(s.seen, p.speciesId);
     markSpecies(s.caught, p.speciesId);
     return true;
@@ -257,7 +294,7 @@ bool startNewGame(PokemonState& s, uint16_t starter, const RandomSource& rng, co
   markSpecies(s.caught, starter);
   s.bag[BagItem::PokeBall] = 10;
   s.bag[BagItem::Potion] = 2;
-  const auto bank = s.bankedMinutes;
+  const auto bank = std::min<uint32_t>(s.bankedMinutes, MAX_BANKED_MINUTES);
   s.bankedMinutes = 0;
   return applyCreditedMinutes(s, bank, rng);
 }
@@ -265,10 +302,13 @@ bool startNewGame(PokemonState& s, uint16_t starter, const RandomSource& rng, co
 bool applyCreditedMinutes(PokemonState& s, uint32_t minutes, const RandomSource& rng) {
   if (!minutes) return true;
   if (!s.starterSpeciesId) {
-    if (minutes > UINT32_MAX - s.bankedMinutes) return false;
-    s.bankedMinutes += minutes;
+    const uint32_t clamped = std::min<uint32_t>(minutes, MAX_BANKED_MINUTES);
+    s.bankedMinutes = std::min<uint32_t>(MAX_BANKED_MINUTES, s.bankedMinutes > MAX_BANKED_MINUTES - clamped
+                                                                 ? MAX_BANKED_MINUTES
+                                                                 : s.bankedMinutes + clamped);
     return true;
   }
+  if (minutes > MAX_BANKED_MINUTES) minutes = MAX_BANKED_MINUTES;
   if (!rng.below || minutes > UINT32_MAX - s.readingMinutes || !kantoMapValid(s.map, s.battleProgress)) return false;
   // Split at the next roll so changing the polling cadence never changes its area or RNG order.
   while (minutes) {

@@ -6,6 +6,7 @@ constexpr uint8_t READING_MINUTES_PER_XP = 2;
 constexpr uint8_t ENCOUNTER_CHECK_MINUTES = 15;
 constexpr uint8_t TRAINER_CHECK_MINUTES = 30;
 constexpr uint8_t BAG_ITEM_LIMIT = 99;
+constexpr uint32_t MAX_BANKED_MINUTES = 1000000U;
 constexpr uint16_t xpRequired(uint8_t level) {
   const uint32_t n = level == 0 ? 0 : level - 1;
   return 10 * n + 3 * n * n / 4;

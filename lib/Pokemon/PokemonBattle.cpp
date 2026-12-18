@@ -159,6 +159,10 @@ const FixedDamageTableEntry* fixedDamageEntryForMove(const uint8_t moveId) {
   return nullptr;
 }
 
+bool canHitOhko(const BattleCombatant& attacker, const BattleCombatant& defender) {
+  return attacker.level >= defender.level;
+}
+
 struct FlinchTableEntry {
   uint8_t moveId;
   uint8_t chancePercent;
@@ -669,7 +673,7 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
 
   if (isContinuingTrap) {
   } else if (isOhko) {
-    if (attacker.level < defender.level) {
+    if (!canHitOhko(attacker, defender)) {
       result.event = BattleLogEvent::MoveMissed;
       return;
     }
@@ -1249,6 +1253,7 @@ uint16_t estimateMoveDamage(const BattleCombatant& attacker, const BattleCombata
     if (effectiveness == 0) return 0;
     switch (fixed->kind) {
       case FixedDamageKind::Ohko:
+        if (!canHitOhko(attacker, defender)) return 0;
         damage = defender.currentHp;
         break;
       case FixedDamageKind::LevelDamage:

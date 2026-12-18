@@ -124,5 +124,17 @@ TEST_F(PokemonSaveCodecTest, RejectsBrokenQueuesAndBattleReferences) {
   b.opponent.currentHp = 0;
   EXPECT_FALSE(encode());
 }
+TEST_F(PokemonSaveCodecTest, RejectsGauntletRoundAwayFromIndigoPlateau) {
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, rng));
+  s.battleProgress = GYM_TOWN_COUNT + 1;
+  s.gauntletRound = 1;
+  s.map.area = 0;
+  s.map.highestUnlockedArea = 0;
+  EXPECT_FALSE(encode());
+  s.map.highestUnlockedArea = MAP_INDIGO_PLATEAU;
+  s.map.area = MAP_INDIGO_PLATEAU;
+  EXPECT_GT(encode(), 0U);
+}
 }  // namespace
 }  // namespace pokemon

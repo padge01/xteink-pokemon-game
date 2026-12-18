@@ -188,13 +188,30 @@ TEST(PokemonKantoMap, BirdsStayLocalAndMewRequiresFirst150) {
 }
 
 TEST(PokemonKantoMap, UncaughtSpeciesHaveTripleWeight) {
-  // Route 1 has two equal 40-weight entries. With Pidgey caught the second starts at 40 of 160.
+  // Route 1 has two equal 40-weight entries. Once the entire Pidgey line (16-18) is caught, Rattata starts at 40 of
+  // 160.
   PokedexBits caught{};
   markSpecies(caught, 16);
+  markSpecies(caught, 17);
+  markSpecies(caught, 18);
   uint16_t species = 0;
   uint8_t level = 0;
   const RandomSource boundary{nullptr, [](void*, uint32_t n) { return n == 160 ? 40U : 0U; }};
   ASSERT_TRUE(rollAreaWildEncounter(1, caught, 0, boundary, species, level));
+  EXPECT_EQ(species, 19);
+}
+
+TEST(PokemonKantoMap, CaughtSpeciesWithUncaughtEvolutionKeepsTripleWeight) {
+  // Catching only Pidgey (16) leaves Pidgeotto/Pidgeot uncaught, so Pidgey retains 3x weight (120 of 240).
+  PokedexBits caught{};
+  markSpecies(caught, 16);
+  uint16_t species = 0;
+  uint8_t level = 0;
+  const RandomSource stillPidgey{nullptr, [](void*, uint32_t n) { return n == 240 ? 119U : 0U; }};
+  ASSERT_TRUE(rollAreaWildEncounter(1, caught, 0, stillPidgey, species, level));
+  EXPECT_EQ(species, 16);
+  const RandomSource nowRattata{nullptr, [](void*, uint32_t n) { return n == 240 ? 120U : 0U; }};
+  ASSERT_TRUE(rollAreaWildEncounter(1, caught, 0, nowRattata, species, level));
   EXPECT_EQ(species, 19);
 }
 

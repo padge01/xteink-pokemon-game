@@ -72,6 +72,7 @@ int PokemonBattleActivity::count() const {
   switch (view) {
     case View::Queue:
       return kind == BattleKind::Wild ? state.wildCount : state.trainerCount;
+    case View::BoxFull:
     case View::Resume:
     case View::ConfirmForfeit:
       return 2;
@@ -92,7 +93,10 @@ void PokemonBattleActivity::onEnter() {
   Activity::onEnter();
   if (kind == BattleKind::None)
     show(View::Resume);
-  else if (kind == BattleKind::League || count() == 1)
+  else if (kind == BattleKind::Wild && count() == 1 && boxFull()) {
+    wildSlot = 0;
+    show(View::BoxFull);
+  } else if (kind == BattleKind::League || count() == 1)
     begin();
   requestUpdate();
 }
@@ -106,10 +110,10 @@ void PokemonBattleActivity::begin() {
       active = service.resumeBattle();
       break;
     case BattleKind::Wild:
-      active = service.startWild(selected);
+      active = service.startWild(wildSlot);
       break;
     case BattleKind::Road:
-      active = service.startRoadTrainer(selected);
+      active = service.startRoadTrainer(wildSlot);
       break;
     case BattleKind::League:
       active = service.startLeague(gym);
@@ -162,6 +166,18 @@ void PokemonBattleActivity::selectMoves() {
 void PokemonBattleActivity::choose() {
   switch (view) {
     case View::Queue:
+      wildSlot = selected;
+      if (kind == BattleKind::Wild && boxFull()) {
+        show(View::BoxFull);
+        return;
+      }
+      begin();
+      return;
+    case View::BoxFull:
+      if (!selected) {
+        finish();
+        return;
+      }
       begin();
       return;
     case View::Resume:
@@ -262,6 +278,15 @@ void PokemonBattleActivity::act() {
   } else if (view == View::Target) {
     step = service.useItem(static_cast<BagItem>(items.ids[item]), selected);
     action = tr(STR_POKEMON_HEALED);
+  } else if (view == View::BoxFull) {
+    ui.header(tr(STR_POKEMON_WILD));
+    const auto speciesId = state.wild[wildSlot].speciesId;
+    ui.art.front(renderer, speciesId, Rect{ui.w / 2 - 120, 122, 240, 240}, 3);
+    ui.center(388, tr(STR_POKEMON_BOX_FULL), 3);
+    ui.center(434, tr(STR_POKEMON_CANNOT_CATCH));
+    int y = ui.dialogue(160, nullptr, false) + 44;
+    row(72, y, tr(STR_POKEMON_BACK), selected == 0);
+    row(72, y + 54, tr(STR_POKEMON_FIGHT_ONLY), selected == 1);
   } else {
     step = service.run();
     action = tr(STR_POKEMON_NO_ESCAPE);
@@ -379,6 +404,15 @@ void PokemonBattleActivity::commands(int top) {
     const char* labels[] = {tr(STR_POKEMON_FIGHT), tr(STR_POKEMON_PKMN), tr(STR_POKEMON_ITEM), tr(STR_POKEMON_RUN)};
     ui.cursor(x + 24, top + 34 + selected * 42);
     for (int i = 0; i < 4; ++i) ui.text(x + 56, top + 34 + i * 42, labels[i]);
+  } else if (view == View::BoxFull) {
+    ui.header(tr(STR_POKEMON_WILD));
+    const auto speciesId = state.wild[wildSlot].speciesId;
+    ui.art.front(renderer, speciesId, Rect{ui.w / 2 - 120, 122, 240, 240}, 3);
+    ui.center(388, tr(STR_POKEMON_BOX_FULL), 3);
+    ui.center(434, tr(STR_POKEMON_CANNOT_CATCH));
+    int y = ui.dialogue(160, nullptr, false) + 44;
+    row(72, y, tr(STR_POKEMON_BACK), selected == 0);
+    row(72, y + 54, tr(STR_POKEMON_FIGHT_ONLY), selected == 1);
   } else {
     int x = ui.w - 272;
     ui.box(Rect{16, top, x - 32, 208});
@@ -427,6 +461,15 @@ void PokemonBattleActivity::picker() {
       row(64, 126 + i * 98, wild ? line : trainerName(state.trainers[i].trainerClass), selected == i);
       level(ui.w - 36, 126 + i * 98, wild ? state.wild[i].level : state.trainers[i].level);
     }
+  } else if (view == View::BoxFull) {
+    ui.header(tr(STR_POKEMON_WILD));
+    const auto speciesId = state.wild[wildSlot].speciesId;
+    ui.art.front(renderer, speciesId, Rect{ui.w / 2 - 120, 122, 240, 240}, 3);
+    ui.center(388, tr(STR_POKEMON_BOX_FULL), 3);
+    ui.center(434, tr(STR_POKEMON_CANNOT_CATCH));
+    int y = ui.dialogue(160, nullptr, false) + 44;
+    row(72, y, tr(STR_POKEMON_BACK), selected == 0);
+    row(72, y + 54, tr(STR_POKEMON_FIGHT_ONLY), selected == 1);
   } else {
     ui.header(tr(STR_POKEMON_RESUME));
     const bool confirm = view == View::ConfirmForfeit;

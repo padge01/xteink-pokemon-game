@@ -3,9 +3,21 @@
 #include "PokemonScreen.h"
 namespace pokemon {
 class PokemonBattleActivity final : public PokemonScreen {
-  enum class View { Queue, Resume, ConfirmForfeit, Menu, Moves, Items, Target, Switch, Result } view = View::Queue;
+  enum class View {
+    Queue,
+    BoxFull,
+    Resume,
+    ConfirmForfeit,
+    Menu,
+    Moves,
+    Items,
+    Target,
+    Switch,
+    Result
+  } view = View::Queue;
   BattleKind kind;
   uint8_t gym;
+  uint8_t wildSlot = 0;
   const SavedBattle& battle;
   Inventory items;
   BattlePhase phase = BattlePhase::Inactive;
@@ -17,6 +29,7 @@ class PokemonBattleActivity final : public PokemonScreen {
   char lines[5][40]{};
   int count() const override;
   void back() override;
+  bool boxFull() const { return state.party.count >= PARTY_SIZE && state.box.count >= BOX_SIZE; }
   void begin();
   void command();
   void act();

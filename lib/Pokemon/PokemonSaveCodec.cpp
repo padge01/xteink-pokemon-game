@@ -226,7 +226,7 @@ bool validPokedex(const PokedexBits& seen, const PokedexBits& caught) {
 bool validSaveState(const PokemonState& s) {
   if (s.party.count > PARTY_SIZE || s.box.count > BOX_SIZE || !validPokedex(s.seen, s.caught) ||
       s.battleProgress > GYM_COUNT || s.gauntletRound > GYM_COUNT - MAP_LEAGUE_GYM_INDEX ||
-      (s.gauntletRound && s.battleProgress < GYM_TOWN_COUNT + s.gauntletRound) ||
+      (s.gauntletRound && (s.battleProgress < GYM_TOWN_COUNT + s.gauntletRound || s.map.area != MAP_INDIGO_PLATEAU)) ||
       !kantoMapValid(s.map, s.battleProgress) || s.wildCount > WILD_CAPACITY || s.trainerCount > TRAINER_CAPACITY ||
       s.wildMisses > 3 || s.trainerMisses > 3 || s.stoneMisses > 9 || s.bag.counts[0])
     return false;

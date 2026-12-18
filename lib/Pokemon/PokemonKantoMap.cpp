@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "PokemonKantoMap.generated.h"
+#include "PokemonSpecies.h"
 
 namespace pokemon {
 namespace {
@@ -55,9 +56,18 @@ bool allFirst150Caught(const PokedexBits& caught) {
   return true;
 }
 
+bool hasUncaughtEvolution(uint16_t speciesId, const PokedexBits& caught, uint8_t depth = 0) {
+  if (!isSpeciesMarked(caught, speciesId)) return true;
+  if (depth >= 3) return false;
+  for (const auto& rule : evolutionsFor(speciesId)) {
+    if (hasUncaughtEvolution(rule.targetSpeciesId, caught, depth + 1)) return true;
+  }
+  return false;
+}
+
 uint32_t entryWeight(const MapWildEntry& entry, const PokedexBits& caught) {
   const uint32_t weight = entry.weight;
-  return isSpeciesMarked(caught, entry.speciesId) ? weight : weight * MAP_UNCAUGHT_WEIGHT_MULTIPLIER;
+  return hasUncaughtEvolution(entry.speciesId, caught) ? weight * MAP_UNCAUGHT_WEIGHT_MULTIPLIER : weight;
 }
 
 }  // namespace

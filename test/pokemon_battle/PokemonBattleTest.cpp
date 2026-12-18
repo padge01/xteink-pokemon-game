@@ -670,4 +670,21 @@ TEST(PokemonBattle, BallSpecificRollsAndLowHpBonus) {
     EXPECT_TRUE(attemptCatch(wild, ball, rng));
   }
 }
+
+TEST(PokemonBattle, UnderleveledOhkoEstimatesZeroAndAiSkipsIt) {
+  auto player = makeCombatant(9, 50, {55});    // Blastoise Lv 50
+  auto foe = makeCombatant(51, 40, {90, 33});  // Dugtrio Lv 40 with Fissure (90) and Tackle (33)
+  foe.aiSkill = 3;
+  EXPECT_EQ(estimateMoveDamage(foe, player, 0), 0U);
+  EXPECT_GT(estimateMoveDamage(foe, player, 1), 0U);
+  // MAX_RANDOM avoids the 5% AI mistake roll so scoring is deterministic.
+  const auto turn = stepOpponentOnlyTurn(player, foe, MAX_RANDOM);
+  EXPECT_EQ(turn.opponent.moveSlot, 1U);
+
+  // Equal level remains eligible (scaled by OHKO's 30% accuracy).
+  foe.level = 50;
+  EXPECT_EQ(estimateMoveDamage(foe, player, 0), player.currentHp * 30U / 100U);
+  const auto eligibleTurn = stepOpponentOnlyTurn(player, foe, MAX_RANDOM);
+  EXPECT_EQ(eligibleTurn.opponent.moveSlot, 0U);
+}
 }  // namespace
