@@ -22,6 +22,10 @@
 - On Pokémon builds, the Hub shows a transient one-line reading recap (`READ 24M · +12 XP` or `READ 1H 15M · +37 XP`) after an active reading session, clearing when you leave the Hub.
 - On Pokémon builds, wild queues mark already-caught species with a Poké Ball dot and `CAUGHT`, and selecting any queued wild Pokémon or road trainer opens a preview screen with `FIGHT` and `SKIP` (keeping the full-box warning before consuming wild encounters).
 - On Pokémon builds, select the current town on the Map to rest and heal the whole party (`REST · HEAL PARTY`), jump pages in the PC Box with the side buttons, see a move's type, power, and accuracy before replacing a move, remember each party member's last chosen move in battle, view League victory supply rewards in the victory box, and see `5 IN A ROW · NO FLYING` when selecting Lorelei.
+- On Pokémon builds, added 42 fixed Red/Blue route trainers across all 14 main-path routes with permanent defeat tracking, skip-to-revisit behavior, victory supply drops, and post-Champion Lv55–75 rematches.
+- On Pokémon builds, added **Revive** and **Full Heal** (usable in the bag and in battle), faster wild encounter checks (every 10 min, guaranteed by 30 min), and 30-min supply checks (keeping evolution stone pity hourly).
+- On Pokémon builds, added `PKSV` v2 saves (backward-compatible with v1) and 3 independent save slots switchable from **OPTIONS**.
+- On Pokémon builds, replaced the Gyms spreadsheet with a spoiler-free Game Boy **TRAINER CARD** featuring crisp 24×24 1-bit Kanto Gym Badges (`/pokemon/ui/badges.bmp`, 1,226 BMPs in the SD pack), reading time, trainer count, and Pokédex progress.
 
 ### Changed
 
@@ -29,8 +33,11 @@
 - Nicknames appear in the PC Box and when you open a Pokémon, with the species name below.
 - After a catch, see whether the Pokémon joined your party or went to the PC Box. When a trainer has another Pokémon, the battle summary names it if there's room.
 - Disabled stock CrossInk OTA update checks and installs on Pokémon builds so updating from Settings cannot replace the Pokémon firmware with stock CrossInk.
-- Updated `scripts/package_pokemon_v2_release.py` to validate and package the full 1,225-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
-- The universal X3/X4 Pokémon build uses 6,300,145 bytes of linked flash and 77,468 bytes of static RAM. Its 6,314,864-byte image leaves 238,736 bytes in the OTA slot. Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
+- Updated `scripts/package_pokemon_v2_release.py` to validate and package the full 1,226-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
+- Redesigned the Pokémon Hub to adapt naturally to Town vs Route with plain-English status lines, in-town Gym/League confirmation cards, conditional **POKéMON CENTER** healing, and an **OPTIONS** screen for Sleep Card, Save Slots, and on-route PC Box access.
+- Simplified **TOWN MAP** to inspect and Fly with black-cased white visited road ribbons, bold visited town markers, diamond player position, and corner-bracket selection reticles.
+- Added a friendly note on the v0.1 save import screen explaining that imported teams start in Pallet Town and high-level teams breeze through early Gyms.
+- The universal X3/X4 Pokémon build uses 6,314,149 bytes of linked flash and 77,540 bytes of static RAM. Its 6,328,880-byte image leaves 224,720 bytes in the OTA slot. Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
 
 ### Fixed
 

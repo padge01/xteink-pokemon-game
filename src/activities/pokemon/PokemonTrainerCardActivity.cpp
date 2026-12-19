@@ -73,27 +73,31 @@ void PokemonTrainerCardActivity::paint() {
   // Top box: Lead sprite + core trainer stats (zero spoilers).
   const int topBoxY = 56;
   const int topBoxH = 224;
-  ui.box(Rect{16, topBoxY, ui.w - 32, topBoxH}, champion ? tr(STR_POKEMON_HALL) : tr(STR_POKEMON_KANTO));
+  ui.box(Rect{16, topBoxY, ui.w - 32, topBoxH}, champion ? tr(STR_POKEMON_HALL_LABEL) : tr(STR_POKEMON_KANTO_LABEL));
   const auto& lead = state.party.members[0];
-  ui.art.front(renderer, lead.speciesId, Rect{36, topBoxY + 28, 152, 168}, 4);
+  ui.art.front(renderer, lead.speciesId, Rect{24, topBoxY + 28, 168, 168}, 4);
 
   const int sx = ui.w < 500 ? 196 : 208;
-  const int sw = ui.w - sx - 28;
+  const int rx = ui.w - 34;
   char line[64];
-  snprintf(line, sizeof(line), tr(STR_POKEMON_DEX_CARD_FORMAT), markedCount(state.caught));
-  ui.text(sx, topBoxY + 42, line, 2, Align::Left, sw);
+  ui.text(sx, topBoxY + 42, tr(STR_POKEMON_POKEDEX), 2, Align::Left, 136);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_RATIO_FORMAT), markedCount(state.caught), 151);
+  ui.text(rx, topBoxY + 42, line, 2, Align::Right, 130);
 
   const unsigned hours = state.readingMinutes / 60;
   const unsigned mins = state.readingMinutes % 60;
-  snprintf(line, sizeof(line), tr(STR_POKEMON_TIME_READ_FORMAT), hours, mins);
-  ui.text(sx, topBoxY + 82, line, 2, Align::Left, sw);
+  ui.text(sx, topBoxY + 82, tr(STR_POKEMON_TIME_READ_LABEL), 2, Align::Left, 152);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_HOURS_MIN_FORMAT), hours, mins);
+  ui.textTight(rx, topBoxY + 82, line, 2, Align::Right, 128);
 
-  snprintf(line, sizeof(line), tr(STR_POKEMON_TRAINERS_FORMAT), defeatedTrainerCount(state.defeatedTrainers),
+  ui.text(sx, topBoxY + 122, tr(STR_POKEMON_TRAINERS_LABEL), 2, Align::Left, 144);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_RATIO_FORMAT), defeatedTrainerCount(state.defeatedTrainers),
            kantoTrainerCount());
-  ui.text(sx, topBoxY + 122, line, 2, Align::Left, sw);
+  ui.text(rx, topBoxY + 122, line, 2, Align::Right, 112);
 
-  snprintf(line, sizeof(line), tr(STR_POKEMON_BADGES_COUNT_FORMAT), badges);
-  ui.text(sx, topBoxY + 162, line, 2, Align::Left, sw);
+  ui.text(sx, topBoxY + 162, tr(STR_POKEMON_BADGES_SHORT_LABEL), 2, Align::Left, 136);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_RATIO_FORMAT), badges, 8);
+  ui.text(rx, topBoxY + 162, line, 2, Align::Right, 96);
 
   // Bottom box: 2x4 grid of 8 Kanto Badge frames (24x24 scaled 2x = 48x48).
   const int gridTop = 296;
@@ -115,7 +119,7 @@ void PokemonTrainerCardActivity::paint() {
       const int bx = cx - 24;
       const int by = fy + (frameSize - 48) / 2;
       if (!ui.art.drawTile(renderer, badgesPath, i, 24, bx, by, 2)) drawBadgeFallback(i, bx, by);
-      ui.text(cx, fy + frameSize + 12, badgeName(i), 2, Align::Center, cellW - 4);
+      ui.textTight(cx, fy + frameSize + 12, badgeName(i), 2, Align::Center, cellW - 2);
     } else {
       renderer.drawRect(fx, fy, frameSize, frameSize, 2, true);
       snprintf(line, sizeof(line), tr(STR_POKEMON_BADGE_NUM_FORMAT), i + 1);

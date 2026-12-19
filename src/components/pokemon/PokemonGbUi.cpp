@@ -106,6 +106,37 @@ void PokemonGbUi::text(int x, int y, const char* value, int scale, Align align, 
     x += 8 * scale - (i ? 0 : squeeze);
   }
 }
+void PokemonGbUi::textTight(int x, int y, const char* value, int scale, Align align, int limit) {
+  if (!value || !*value) return;
+  if (!font) {
+    text(x, y, value, scale, align, limit);
+    return;
+  }
+  const auto* start = reinterpret_cast<const unsigned char*>(value);
+  const auto* p = start;
+  int cells = 0;
+  while (*p) {
+    const int i = glyph(utf8NextCodepoint(&p));
+    if (i < 0) {
+      text(x, y, value, scale, align, limit);
+      return;
+    }
+    ++cells;
+  }
+  const int adv = 7 * scale;
+  const int width = cells * adv;
+  if (limit > 0 && width > limit) {
+    text(x, y, value, scale, align, limit);
+    return;
+  }
+  int dx = x - (align == Align::Center ? width / 2 : align == Align::Right ? width : 0);
+  p = start;
+  while (*p) {
+    const int i = glyph(utf8NextCodepoint(&p));
+    tile(dx, y, glyphs + i / 16 * 128 + i % 16, 16, scale, true);
+    dx += adv;
+  }
+}
 void PokemonGbUi::cursor(int x, int y, bool down) {
   if (font) {
     const int index = down ? 97 : 96;

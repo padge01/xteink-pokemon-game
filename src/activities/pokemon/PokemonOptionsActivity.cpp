@@ -75,29 +75,32 @@ void PokemonOptionsActivity::paint() {
   ui.header(pickingSlot ? tr(STR_POKEMON_SAVE_SLOTS) : tr(STR_POKEMON_OPTIONS));
   char line[64];
   if (pickingSlot) {
-    const int top = 128;
+    const int top = 112;
     for (int i = 0; i < SAVE_SLOT_COUNT; ++i) {
-      const int y = top + i * 96;
+      const int y = top + i * 116;
       const auto& s = summaries[i];
+      snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_LABEL_FORMAT), i + 1);
+      row(68, y, line, selected == i, 128);
+      if (i == currentSlot) renderer.fillRect(68, y + 22, 96, 3);
       if (s.occupied) {
         char species[24];
         upper(species, sizeof(species), speciesData(s.leadSpeciesId)->name);
-        snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_ROW_FORMAT), i + 1, species, s.leadLevel, s.badges);
+        ui.text(68, y + 36, species, 2, Align::Left, ui.w - 248);
+        snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_META_FORMAT), s.leadLevel, s.badges);
+        ui.text(ui.w - 36, y + 36, line, 2, Align::Right, 176);
       } else {
-        snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_EMPTY_FORMAT), i + 1);
-      }
-      row(68, y, line, selected == i, ui.w - 104);
-      if (i == currentSlot) {
-        renderer.fillRect(68, y + 24, 96, 4);
+        ui.text(68, y + 36, tr(STR_POKEMON_SLOT_EMPTY_LABEL), 2, Align::Left, 160);
       }
     }
     const int dlg = ui.dialogue(112, nullptr, false);
     const auto& sel = summaries[selected];
     if (sel.occupied) {
-      snprintf(line, sizeof(line), tr(STR_POKEMON_SAVE_INFO_FORMAT), sel.caught,
+      snprintf(line, sizeof(line), tr(STR_POKEMON_DEX_SIMPLE_FORMAT), sel.caught);
+      ui.center(dlg + 28, line);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_TIME_SIMPLE_FORMAT),
                static_cast<unsigned long>(sel.readingMinutes / 60),
                static_cast<unsigned long>(sel.readingMinutes % 60));
-      ui.center(dlg + 44, line);
+      ui.center(dlg + 60, line);
     } else {
       ui.center(dlg + 44, tr(STR_POKEMON_NEW));
     }

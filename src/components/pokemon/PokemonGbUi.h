@@ -25,6 +25,7 @@ class PokemonGbUi {
   void footer(const char* confirm = nullptr, bool cycle = false);
   void text(int x, int y, const char* value, int scale = 2, Align align = Align::Left, int limit = 0,
             bool black = true);
+  void textTight(int x, int y, const char* value, int scale = 2, Align align = Align::Left, int limit = 0);
   void center(int y, const char* value, int scale = 2) { text(w / 2, y, value, scale, Align::Center, w - 40); }
   void cursor(int x, int y, bool down = false);
   void box(Rect rect, const char* label = nullptr);

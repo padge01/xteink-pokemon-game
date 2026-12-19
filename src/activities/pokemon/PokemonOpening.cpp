@@ -269,13 +269,14 @@ class PokemonLegacyImportActivity final : public Opening {
     const unsigned long minutes = preview.lifetimeMinutes;
     snprintf(line, sizeof(line), tr(STR_POKEMON_SAVE_INFO_FORMAT), preview.caughtCount, minutes / 60, minutes % 60);
     ui.center(464, line);
-    const int y = ui.h - 292;
-    ui.box(Rect{16, y, ui.w - 32, 160});
-    ui.cursor(48, y + 41 + 61 * selected);
-    ui.text(80, y + 41, tr(STR_POKEMON_CONTINUE));
-    ui.text(80, y + 102, tr(STR_POKEMON_NEW));
-    ui.text(ui.w / 2, y + 178, tr(STR_POKEMON_LEGACY_NOTE), 2, Align::Center, ui.w - 32);
-    ui.text(ui.w / 2, y + 206,
+    const int y = ui.h - 308;
+    ui.box(Rect{16, y, ui.w - 32, 144});
+    ui.cursor(48, y + 36 + 56 * selected);
+    ui.text(80, y + 36, tr(STR_POKEMON_CONTINUE));
+    ui.text(80, y + 92, tr(STR_POKEMON_NEW));
+    ui.text(ui.w / 2, y + 162, tr(STR_POKEMON_LEGACY_NOTE), 2, Align::Center, ui.w - 32);
+    ui.text(ui.w / 2, y + 188, tr(STR_POKEMON_LEGACY_NOTE2), 2, Align::Center, ui.w - 32);
+    ui.text(ui.w / 2, y + 214,
             status == LegacySaveStatus::OlderSnapshotOnly ? tr(STR_POKEMON_LEGACY_OLDER) : tr(STR_POKEMON_SAFE), 2,
             Align::Center, ui.w - 32);
     ui.footer(tr(STR_SELECT), true);

@@ -7,14 +7,21 @@ fixed-size char buffer.
 
 ## Pokémon saves (optional builds)
 
-`/.crosspoint/pokemon-save-a.bin` and `/.crosspoint/pokemon-save-b.bin` hold alternating
-snapshots. All integers are unsigned little-endian unless indicated. A boolean
-is a single 0 or 1 byte. The 18-byte header is followed immediately by the payload.
+Pokémon supports 3 independent save slots. `/.crosspoint/pokemon-slot` stores a
+single byte (`0`, `1`, or `2`, defaulting to `0` if absent or invalid). Each
+slot uses two alternating snapshot files:
+
+- Slot 1: `/.crosspoint/pokemon-save-a.bin` and `/.crosspoint/pokemon-save-b.bin`
+- Slot 2: `/.crosspoint/pokemon-save2-a.bin` and `/.crosspoint/pokemon-save2-b.bin`
+- Slot 3: `/.crosspoint/pokemon-save3-a.bin` and `/.crosspoint/pokemon-save3-b.bin`
+
+All integers are unsigned little-endian unless indicated. A boolean is a single
+0 or 1 byte. The 18-byte header is followed immediately by the payload.
 
 | Offset | Bytes | Field |
 | ---: | ---: | --- |
 | 0 | 4 | ASCII `PKSV` |
-| 4 | 2 | Version 1 |
+| 4 | 2 | Version `2` (`decodeSave` also reads version `1`) |
 | 6 | 4 | Generation, starting at 1 |
 | 10 | 4 | Exact payload length |
 | 14 | 4 | IEEE CRC-32 of bytes 0–13 followed by the payload |
@@ -32,13 +39,17 @@ ailment, turns, five IVs, four (move, PP) pairs, a 16-bit pending learnset mask
 and a 33-byte NUL-terminated nickname. Evolution choices follow from level,
 species, pending moves and available items.
 
-Three miss counters precede the wild and trainer counts, followed by four
-bytes per wild encounter and six per trainer. The battle kind byte ends an
-idle save. Active battles add wild gender, gym, player and foe slots, foe
-count, participants and escape attempts, then seven bytes per roster member
-and two combatants in the field order of `PokemonSaveCodec.cpp`. Stage
-modifiers are signed bytes. No C++ struct padding or inactive array slots
-are serialized. An empty bank occupies 183 bytes and a single starter 241.
+Three miss counters precede the wild and trainer counts. Version `2` adds a
+64-bit `defeatedTrainers` bitmask (one bit per fixed Kanto route trainer) right
+after `trainerCount`, followed by four bytes per wild encounter and seven bytes
+per trainer (6-byte v1 entry plus `uint8_t trainerId`, where `0xFF` means a
+repeatable post-game rematch). The battle kind byte ends an idle save. Active
+battles add wild gender, gym, player and foe slots, foe count, participants,
+escape attempts, and (in version `2`) `uint8_t trainerId`, then seven bytes per
+roster member and two combatants in the field order of `PokemonSaveCodec.cpp`.
+Stage modifiers are signed bytes. No C++ struct padding or inactive array slots
+are serialized. Version `1` saves decode cleanly with `defeatedTrainers = 0` and
+`trainerId = 0xFF`, and future versions (`> 2`) are protected from overwrite.
 
 Legacy `/.crosspoint/pokemon-a.bin` and `/.crosspoint/pokemon-b.bin` are read
 only. PKV2 snapshots have a 24-byte header, 96-byte (v1) or 116-byte (v2)
