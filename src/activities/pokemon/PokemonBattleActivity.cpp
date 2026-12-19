@@ -362,7 +362,8 @@ void PokemonBattleActivity::act() {
     for (const auto& r : rewards)
       if (r.count) ++rewardCount;
     if (rewardCount > 0) {
-      int out = rewardCount >= 3 ? 0 : 1;
+      lines[0][0] = lines[1][0] = lines[2][0] = 0;
+      int out = 0;
       for (const auto& r : rewards) {
         if (!r.count || out >= 3) continue;
         char itemName[24];
