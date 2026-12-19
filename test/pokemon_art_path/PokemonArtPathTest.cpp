@@ -55,6 +55,7 @@ TEST(PokemonArtPath, OptionalUiAndBattleFiles) {
   EXPECT_STREQ(pokemonUiArtPath(UiArt::Ball), "/pokemon/ui/pokeball.bmp");
   EXPECT_STREQ(pokemonUiArtPath(UiArt::Table), "/pokemon/ui/table.bmp");
   EXPECT_STREQ(pokemonUiArtPath(UiArt::SmallTable), "/pokemon/ui/table-small.bmp");
+  EXPECT_STREQ(pokemonUiArtPath(UiArt::Badges), "/pokemon/ui/badges.bmp");
   EXPECT_EQ(pokemonUiArtPath(static_cast<UiArt>(42)), nullptr);
   char path[40];
   EXPECT_STREQ(pokemonBackArtPath(4, path, sizeof(path)), "/pokemon/backs/004.bmp");

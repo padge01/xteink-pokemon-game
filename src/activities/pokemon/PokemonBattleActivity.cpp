@@ -20,6 +20,30 @@ const char* trainerName(TrainerClass trainer) {
       return tr(STR_POKEMON_SWIMMER);
     case TrainerClass::Ace:
       return tr(STR_POKEMON_ACE);
+    case TrainerClass::Lass:
+      return tr(STR_POKEMON_LASS);
+    case TrainerClass::RocketGrunt:
+      return tr(STR_POKEMON_ROCKET_GRUNT);
+    case TrainerClass::SuperNerd:
+      return tr(STR_POKEMON_SUPER_NERD);
+    case TrainerClass::Pokemaniac:
+      return tr(STR_POKEMON_POKEMANIAC);
+    case TrainerClass::Channeler:
+      return tr(STR_POKEMON_CHANNELER);
+    case TrainerClass::Gambler:
+      return tr(STR_POKEMON_GAMBLER);
+    case TrainerClass::Beauty:
+      return tr(STR_POKEMON_BEAUTY);
+    case TrainerClass::Biker:
+      return tr(STR_POKEMON_BIKER);
+    case TrainerClass::Fisher:
+      return tr(STR_POKEMON_FISHER);
+    case TrainerClass::BirdKeeper:
+      return tr(STR_POKEMON_BIRD_KEEPER);
+    case TrainerClass::BlackBelt:
+      return tr(STR_POKEMON_BLACK_BELT);
+    case TrainerClass::Juggler:
+      return tr(STR_POKEMON_JUGGLER);
     default:
       return tr(STR_POKEMON_COOLTRAINER);
   }

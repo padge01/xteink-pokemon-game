@@ -8,7 +8,7 @@
 
 namespace pokemon {
 
-enum class UiArt { Font, Frame, Oak, Ball, Table, SmallTable };
+enum class UiArt { Font, Frame, Oak, Ball, Table, SmallTable, Badges };
 const char* pokemonUiArtPath(UiArt asset);
 const char* pokemonBackArtPath(uint16_t id, char* output, size_t size);
 const char* pokemonFrontArtPath(uint16_t id, int scale, char* output, size_t size);

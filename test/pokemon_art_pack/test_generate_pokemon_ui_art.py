@@ -46,7 +46,7 @@ class UiPackTest(unittest.TestCase):
 
             art.generate(source, output)
             expected = {
-                "ui/font.bmp": (128, 56), "ui/frame.bmp": (48, 8),
+                "ui/badges.bmp": (192, 24), "ui/font.bmp": (128, 56), "ui/frame.bmp": (48, 8),
                 "ui/table.bmp": (480, 66), "ui/table-small.bmp": (432, 66),
                 "ui/pokeball.bmp": (24, 24), "ui/oak.bmp": (48, 48),
                 "ui/004-5.bmp": (40, 40), "backs/004.bmp": (48, 48), "items/potion.bmp": (32, 32)
@@ -71,7 +71,7 @@ class UiPackTest(unittest.TestCase):
             art.generate(source, output, yellow)
             self.assertEqual(hero.read_bytes(), b"legacy")
             self.assertEqual(stone.read_bytes(), b"legacy")
-            self.assertEqual(len(list(output.rglob("*.bmp"))), 151 * 4 + 6 + 4)
+            self.assertEqual(len(list(output.rglob("*.bmp"))), 151 * 4 + 7 + 4)
             for number in range(1, 152):
                 for factor in (3, 4, 5):
                     with Image.open(output / f"ui/{number:03}-{factor}.bmp") as image:

@@ -36,9 +36,9 @@ const char* itemSlug(const EvolutionItem item) {
 }  // namespace
 
 const char* pokemonUiArtPath(UiArt asset) {
-  static constexpr const char* paths[] = {"/pokemon/ui/font.bmp",  "/pokemon/ui/frame.bmp",
-                                          "/pokemon/ui/oak.bmp",   "/pokemon/ui/pokeball.bmp",
-                                          "/pokemon/ui/table.bmp", "/pokemon/ui/table-small.bmp"};
+  static constexpr const char* paths[] = {
+      "/pokemon/ui/font.bmp",  "/pokemon/ui/frame.bmp",       "/pokemon/ui/oak.bmp",   "/pokemon/ui/pokeball.bmp",
+      "/pokemon/ui/table.bmp", "/pokemon/ui/table-small.bmp", "/pokemon/ui/badges.bmp"};
   const auto index = static_cast<size_t>(asset);
   return index < sizeof(paths) / sizeof(*paths) ? paths[index] : nullptr;
 }

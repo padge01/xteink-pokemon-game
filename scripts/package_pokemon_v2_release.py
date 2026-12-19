@@ -17,6 +17,7 @@ ITEMS = ("moon-stone", "fire-stone", "thunder-stone", "water-stone", "leaf-stone
 FIRMWARE_NAME = "firmware-x3-x4.bin"
 YELLOW_FIXED_ART: dict[Path, tuple[int, int]] = {
     Path("items/poke-ball.bmp"): (18, 18),
+    Path("ui/badges.bmp"): (192, 24),
     Path("ui/font.bmp"): (128, 56),
     Path("ui/frame.bmp"): (48, 8),
     Path("ui/oak.bmp"): (336, 336),
@@ -41,7 +42,7 @@ def expected_art() -> dict[Path, tuple[int, int]]:
 
 
 def expected_yellow_art() -> dict[Path, tuple[int, int, int, int]]:
-    """Return (min_w, max_w, min_h, max_h) bounds for all 1,225 Yellow SD-pack BMPs."""
+    """Return (min_w, max_w, min_h, max_h) bounds for all 1,226 Yellow SD-pack BMPs."""
     files: dict[Path, tuple[int, int, int, int]] = {
         relative: (w, w, h, h) for relative, (w, h) in expected_art().items()
     }

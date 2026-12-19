@@ -49,6 +49,42 @@ bool PokemonArt::drawScaled(const GfxRenderer& renderer, const char* path, Rect 
   return read(&renderer, path, bounds, scale, nullptr);
 }
 
+bool PokemonArt::drawTile(const GfxRenderer& renderer, const char* path, int tileIndex, int tileSize, int destX,
+                          int destY, int scale) {
+  if (!path || tileIndex < 0 || tileSize <= 0 || scale < 1 || !Storage.exists(path)) return false;
+  FsFile file;
+  if (!openPath(file, path)) return false;
+  bitmap.emplace(file);
+  const auto stream = [&]() {
+    if (bitmap->parseHeaders() != BmpReaderError::Ok || !bitmap->is1Bit()) return false;
+    const int w = bitmap->getWidth(), h = bitmap->getHeight();
+    const int x0 = tileIndex * tileSize;
+    if (h != tileSize || x0 + tileSize > w || bitmap->getRowBytes() > static_cast<int>(sizeof(raw)) ||
+        (w + 3) / 4 > static_cast<int>(sizeof(decoded)))
+      return false;
+    for (int row = 0; row < h; ++row) {
+      if (bitmap->readNextRow(decoded, raw) != BmpReaderError::Ok) return false;
+      const int y = bitmap->isTopDown() ? row : h - 1 - row;
+      int start = -1;
+      for (int dx = 0; dx < tileSize; ++dx) {
+        const int x = x0 + dx;
+        const bool ink = !(decoded[x / 4] & (0x80 >> (2 * (x % 4))));
+        if (ink && start < 0) start = dx;
+        if (start >= 0 && (!ink || dx == tileSize - 1)) {
+          renderer.fillRect(destX + start * scale, destY + y * scale, (dx - start + ink) * scale, scale);
+          start = -1;
+        }
+      }
+    }
+    return true;
+  };
+  const bool ok = stream();
+  bitmap.reset();
+  file.close();
+  if (!ok) LOG_ERR("PKART", "Invalid tile in %s", path);
+  return ok;
+}
+
 bool PokemonArt::tiles(const char* path, uint8_t* output, int columns, int rows) {
   if (!output || columns <= 0 || rows <= 0) return false;
   memset(output, 0, columns * rows * 8);

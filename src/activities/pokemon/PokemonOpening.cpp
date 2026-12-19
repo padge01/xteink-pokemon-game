@@ -274,7 +274,8 @@ class PokemonLegacyImportActivity final : public Opening {
     ui.cursor(48, y + 41 + 61 * selected);
     ui.text(80, y + 41, tr(STR_POKEMON_CONTINUE));
     ui.text(80, y + 102, tr(STR_POKEMON_NEW));
-    ui.text(ui.w / 2, y + 189,
+    ui.text(ui.w / 2, y + 178, tr(STR_POKEMON_LEGACY_NOTE), 2, Align::Center, ui.w - 32);
+    ui.text(ui.w / 2, y + 206,
             status == LegacySaveStatus::OlderSnapshotOnly ? tr(STR_POKEMON_LEGACY_OLDER) : tr(STR_POKEMON_SAFE), 2,
             Align::Center, ui.w - 32);
     ui.footer(tr(STR_SELECT), true);
