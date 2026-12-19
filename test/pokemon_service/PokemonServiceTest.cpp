@@ -316,5 +316,31 @@ TEST_F(PokemonServiceTest, PendingEventCountIncludesPausedBattleAndRestInTown) {
   EXPECT_EQ(game.state()->party.members[0].hp, recordMaxHp(game.state()->party.members[0]));
   EXPECT_EQ(game.lastRewards()[0].count, 0U);
 }
+TEST_F(PokemonServiceTest, SwitchSlotFlushesBlocksOpenBattleAndResetsRecap) {
+  ASSERT_TRUE(service.startNewGame(1));
+  service.onReaderEnter(0);
+  service.onReaderPageTurn(0);
+  ASSERT_TRUE(service.onReaderExit(120000));
+  EXPECT_EQ(service.recentReadingMinutes(), 2U);
+  ASSERT_TRUE(service.switchSlot(1));
+  EXPECT_EQ(PokemonStore::activeSlot(), 1U);
+  EXPECT_EQ(service.recentReadingMinutes(), 0U);
+  EXPECT_FALSE(service.hasActiveSave());
+  ASSERT_TRUE(service.startNewGame(7));
+  EXPECT_EQ(service.state()->starterSpeciesId, 7);
+  // Active battle blocks switching slots.
+  PokemonState* st = const_cast<PokemonState*>(service.state());
+  st->wild[0] = {16, 4, Gender::Male};
+  st->wildCount = 1;
+  ASSERT_TRUE(service.startWild(0));
+  EXPECT_FALSE(service.switchSlot(0));
+  ASSERT_TRUE(service.pauseBattle());
+  // Switching back to slot 0 restores starter 1 with its reading minutes.
+  ASSERT_TRUE(service.switchSlot(0));
+  EXPECT_EQ(PokemonStore::activeSlot(), 0U);
+  ASSERT_TRUE(service.hasActiveSave());
+  EXPECT_EQ(service.state()->starterSpeciesId, 1);
+  EXPECT_EQ(service.state()->readingMinutes, 2U);
+}
 }  // namespace
 }  // namespace pokemon

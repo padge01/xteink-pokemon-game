@@ -46,6 +46,15 @@ bool checkDue(uint8_t& misses, const RandomSource& rng) {
   return false;
 }
 
+bool checkWildDue(uint8_t& misses, const RandomSource& rng) {
+  if (misses >= 2 || rng.below(rng.context, 2) == 0) {
+    misses = 0;
+    return true;
+  }
+  ++misses;
+  return false;
+}
+
 template <typename T, size_t N>
 bool removeAt(std::array<T, N>& queue, uint8_t& count, uint8_t slot) {
   if (slot >= count) return false;
@@ -68,7 +77,7 @@ bool isDuplicateWild(const PokemonState& s, uint8_t index) {
 }
 
 void findWild(PokemonState& s, const RandomSource& rng) {
-  if (!checkDue(s.wildMisses, rng)) return;
+  if (!checkWildDue(s.wildMisses, rng)) return;
   WildEncounter entry;
   if (!rollAreaWildEncounter(s.map.area, s.caught, s.battleProgress, rng, entry.speciesId, entry.level)) return;
   if (s.wildCount == WILD_CAPACITY) {
@@ -124,35 +133,44 @@ struct SupplyChance {
   uint8_t percent;
 };
 // Each row adds up to 100. Rows follow supplyTier().
-constexpr SupplyChance TRAIL_BALLS[][3] = {
+constexpr SupplyChance TRAIL_BALLS[][5] = {
     {{BagItem::PokeBall, 100}},
     {{BagItem::GreatBall, 50}, {BagItem::PokeBall, 50}},
     {{BagItem::UltraBall, 35}, {BagItem::GreatBall, 45}, {BagItem::PokeBall, 20}},
     {{BagItem::UltraBall, 60}, {BagItem::GreatBall, 40}},
 };
-constexpr SupplyChance TRAIL_MEDICINE[][3] = {
-    {{BagItem::Potion, 100}},
-    {{BagItem::SuperPotion, 60}, {BagItem::Potion, 40}},
-    {{BagItem::HyperPotion, 45}, {BagItem::SuperPotion, 40}, {BagItem::FullRestore, 15}},
-    {{BagItem::FullRestore, 45}, {BagItem::HyperPotion, 40}, {BagItem::SuperPotion, 15}},
+constexpr SupplyChance TRAIL_MEDICINE[][5] = {
+    {{BagItem::Potion, 75}, {BagItem::FullHeal, 15}, {BagItem::Revive, 10}},
+    {{BagItem::SuperPotion, 45}, {BagItem::Potion, 25}, {BagItem::FullHeal, 15}, {BagItem::Revive, 15}},
+    {{BagItem::HyperPotion, 35},
+     {BagItem::SuperPotion, 25},
+     {BagItem::FullRestore, 10},
+     {BagItem::FullHeal, 15},
+     {BagItem::Revive, 15}},
+    {{BagItem::FullRestore, 35},
+     {BagItem::HyperPotion, 30},
+     {BagItem::SuperPotion, 10},
+     {BagItem::FullHeal, 10},
+     {BagItem::Revive, 15}},
 };
 
 uint8_t supplyTier(uint8_t wins) { return wins >= 8 ? 3 : wins >= 6 ? 2 : wins >= 3 ? 1 : 0; }
 
-void addSupply(PokemonBag& bag, const SupplyChance (&row)[3], const RandomSource& rng) {
+void addSupply(PokemonBag& bag, const SupplyChance (&row)[5], const RandomSource& rng) {
   uint8_t choice = 0;
-  // The first tier has nothing to choose between, so it makes no extra draw.
+  // The first tier ball row has nothing to choose between, so it makes no extra draw.
   if (row[0].percent < 100) {
     auto roll = rng.below(rng.context, 100);
-    while (choice < 2 && roll >= row[choice].percent) roll -= row[choice++].percent;
+    while (choice < 4 && row[choice + 1].percent > 0 && roll >= row[choice].percent) roll -= row[choice++].percent;
   }
   addToBag(bag, static_cast<uint8_t>(row[choice].item));
 }
 
-void trailItems(PokemonState& s, const RandomSource& rng) {
+void trailItems(PokemonState& s, const RandomSource& rng, bool rollStone) {
   const uint8_t tier = supplyTier(s.battleProgress);
-  if (rng.below(rng.context, 5) < 3) addSupply(s.bag, TRAIL_BALLS[tier], rng);
+  if (rng.below(rng.context, 2) == 0) addSupply(s.bag, TRAIL_BALLS[tier], rng);
   if (rng.below(rng.context, 5) < 2) addSupply(s.bag, TRAIL_MEDICINE[tier], rng);
+  if (!rollStone) return;
   if (s.stoneMisses < 9 && rng.below(rng.context, 10) != 0) {
     ++s.stoneMisses;
     return;
@@ -377,10 +395,14 @@ bool applyCreditedMinutes(PokemonState& s, uint32_t minutes, const RandomSource&
     for (uint8_t i = 0; i < s.party.count; ++i) grantPartyXp(s, i, xp);
     if (s.readingMinutes % ENCOUNTER_CHECK_MINUTES == 0) findWild(s, rng);
     if (s.readingMinutes % TRAINER_CHECK_MINUTES == 0 && mapAllowsRoadTrainers(s.map.area) &&
-        s.trainerCount < TRAINER_CAPACITY && checkDue(s.trainerMisses, rng)) {
-      s.trainers[s.trainerCount++] = rollRoadTrainer(*kantoArea(s.map.area), s.battleProgress, rng);
+        s.trainerCount < TRAINER_CAPACITY) {
+      if (const auto* fixed = nextFixedTrainer(s.map.area, s.defeatedTrainers, s.trainers, s.trainerCount)) {
+        s.trainers[s.trainerCount++] = {0, fixed->trainerClass, fixed->maxLevel, fixed->id};
+      } else if (s.battleProgress >= CHAMPION_GYM_INDEX && checkDue(s.trainerMisses, rng)) {
+        s.trainers[s.trainerCount++] = rollRoadTrainer(*kantoArea(s.map.area), s.battleProgress, rng);
+      }
     }
-    if (s.readingMinutes % 60 == 0) trailItems(s, rng);
+    if (s.readingMinutes % SUPPLY_CHECK_MINUTES == 0) trailItems(s, rng, s.readingMinutes % 60 == 0);
   }
   return true;
 }
@@ -399,15 +421,40 @@ bool toggleCamp(PokemonState& s) {
 }
 bool applyMedicine(PokemonState& s, BagItem item, uint8_t slot, BattleCombatant* active) {
   if (slot >= s.party.count) return false;
+  auto& p = s.party.members[slot];
+  auto& count = s.bag[item];
+  if (!count) return false;
+  const auto maxHp = recordMaxHp(p);
+  if (item == BagItem::Revive) {
+    if (p.hp) return false;
+    --count;
+    p.hp = std::max<uint16_t>(1, maxHp / 2);
+    p.status = Ailment::None;
+    p.statusTurns = 0;
+    if (active) {
+      active->currentHp = p.hp;
+      active->status = Ailment::None;
+      active->statusTurns = active->toxicCounter = 0;
+    }
+    return true;
+  }
+  if (item == BagItem::FullHeal) {
+    const auto status = active ? active->status : p.status;
+    if (!p.hp || status == Ailment::None) return false;
+    --count;
+    p.status = Ailment::None;
+    p.statusTurns = 0;
+    if (active) {
+      active->status = Ailment::None;
+      active->statusTurns = active->toxicCounter = 0;
+    }
+    return true;
+  }
   if (item != BagItem::Potion && item != BagItem::SuperPotion && item != BagItem::HyperPotion &&
       item != BagItem::FullRestore)
     return false;
-  auto& p = s.party.members[slot];
-  const auto maxHp = recordMaxHp(p);
   const bool cure = item == BagItem::FullRestore;
-  auto& count = s.bag[item];
-  if (!count || !p.hp || (p.hp == maxHp && (!cure || (active ? active->status : p.status) == Ailment::None)))
-    return false;
+  if (!p.hp || (p.hp == maxHp && (!cure || (active ? active->status : p.status) == Ailment::None))) return false;
   --count;
   p.hp = cure ? maxHp : std::min<int>(maxHp, p.hp + itemData(static_cast<uint8_t>(item))->effectValue);
   if (cure) {

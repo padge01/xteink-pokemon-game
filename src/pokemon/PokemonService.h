@@ -36,6 +36,7 @@ class PokemonService {
   }
   bool dirty() const { return dirty_ || unapplied_; }
   bool flush();
+  bool switchSlot(uint8_t slot);
 
   bool startWild(uint8_t slot);
   bool startRoadTrainer(uint8_t slot);

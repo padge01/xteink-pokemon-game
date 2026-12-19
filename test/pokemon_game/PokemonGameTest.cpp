@@ -89,23 +89,30 @@ TEST(PokemonGame, RouteGuaranteesAndHourlyStonePreference) {
   startNewGame(s, 25, low);
   applyCreditedMinutes(s, 1, high);
   ASSERT_TRUE(toggleCamp(s));
-  applyCreditedMinutes(s, 58, high);
+  // Wild check runs every 10 min with 50% hit and guaranteed on 3rd check (30 min).
+  applyCreditedMinutes(s, 28, high);
   EXPECT_EQ(s.wildCount, 0);
   applyCreditedMinutes(s, 1, high);
   EXPECT_EQ(s.wildCount, 1);
-  applyCreditedMinutes(s, 59, high);
-  EXPECT_EQ(s.trainerCount, 0);
-  applyCreditedMinutes(s, 1, high);
+  // Fixed route trainer #0 on Route 1 enqueues deterministically at 30 min (no miss roll).
   EXPECT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  EXPECT_EQ(s.trainers[0].trainerClass, TrainerClass::Youngster);
+  // 30-min supply roll with high rng yields no ball/medicine; 60-min mark adds Trainer #1 and checks stone.
+  applyCreditedMinutes(s, 30, high);
+  EXPECT_EQ(s.trainerCount, 2);
+  EXPECT_EQ(s.trainers[1].trainerId, 1);
+  EXPECT_EQ(s.trainers[1].trainerClass, TrainerClass::Lass);
+  // At 120 min (60 more min with low rng): Thunder Stone pity/preference + 2 supply checks (90m & 120m).
   applyCreditedMinutes(s, 60, low);
   EXPECT_EQ(s.bag.counts[3], 1);
-  EXPECT_EQ(s.bag[BagItem::PokeBall], 11);
-  EXPECT_EQ(s.bag[BagItem::Potion], 3);
+  EXPECT_EQ(s.bag[BagItem::PokeBall], 12);
+  EXPECT_EQ(s.bag[BagItem::Potion], 4);
   EXPECT_EQ(s.trainerCount, 2);
   EXPECT_EQ(s.map.steps, 1);
 }
 struct SupplyTally {
-  int poke, great, ultra, potion, super, hyper, restore;
+  int poke, great, ultra, potion, super, hyper, revive, restore, fullHeal;
 };
 // Every percentile once, so the tallies are the exact tier weights.
 SupplyTally trailTally(uint8_t wins) {
@@ -116,30 +123,34 @@ SupplyTally trailTally(uint8_t wins) {
     EXPECT_TRUE(startNewGame(s, 25, low));
     s.battleProgress = wins;
     s.bag = {};
-    s.readingMinutes = 59;
+    s.readingMinutes = 29;
     RandomSource rng{&roll, [](void* context, uint32_t n) -> uint32_t {
                        return n == 100 ? *static_cast<uint32_t*>(context) : n == 10 ? 9 : 0;
                      }};
     EXPECT_TRUE(applyCreditedMinutes(s, 1, rng));
     const auto& b = s.bag;
     EXPECT_EQ(b[BagItem::PokeBall] + b[BagItem::GreatBall] + b[BagItem::UltraBall], 1);
-    EXPECT_EQ(b[BagItem::Potion] + b[BagItem::SuperPotion] + b[BagItem::HyperPotion] + b[BagItem::FullRestore], 1);
+    EXPECT_EQ(b[BagItem::Potion] + b[BagItem::SuperPotion] + b[BagItem::HyperPotion] + b[BagItem::Revive] +
+                  b[BagItem::FullRestore] + b[BagItem::FullHeal],
+              1);
     total.poke += b[BagItem::PokeBall];
     total.great += b[BagItem::GreatBall];
     total.ultra += b[BagItem::UltraBall];
     total.potion += b[BagItem::Potion];
     total.super += b[BagItem::SuperPotion];
     total.hyper += b[BagItem::HyperPotion];
+    total.revive += b[BagItem::Revive];
     total.restore += b[BagItem::FullRestore];
+    total.fullHeal += b[BagItem::FullHeal];
   }
   return total;
 }
 TEST(PokemonGame, TrailSuppliesFollowBadges) {
   for (int wins = 0; wins <= GYM_COUNT; ++wins) {
-    const SupplyTally want = wins < 3   ? SupplyTally{100, 0, 0, 100, 0, 0, 0}
-                             : wins < 6 ? SupplyTally{50, 50, 0, 40, 60, 0, 0}
-                             : wins < 8 ? SupplyTally{20, 45, 35, 0, 40, 45, 15}
-                                        : SupplyTally{0, 40, 60, 0, 15, 40, 45};
+    const SupplyTally want = wins < 3   ? SupplyTally{100, 0, 0, 75, 0, 0, 10, 0, 15}
+                             : wins < 6 ? SupplyTally{50, 50, 0, 25, 45, 0, 15, 0, 15}
+                             : wins < 8 ? SupplyTally{20, 45, 35, 0, 25, 35, 15, 10, 15}
+                                        : SupplyTally{0, 40, 60, 0, 10, 30, 15, 35, 10};
     const auto got = trailTally(wins);
     EXPECT_EQ(got.poke, want.poke) << wins;
     EXPECT_EQ(got.great, want.great) << wins;
@@ -147,24 +158,26 @@ TEST(PokemonGame, TrailSuppliesFollowBadges) {
     EXPECT_EQ(got.potion, want.potion) << wins;
     EXPECT_EQ(got.super, want.super) << wins;
     EXPECT_EQ(got.hyper, want.hyper) << wins;
+    EXPECT_EQ(got.revive, want.revive) << wins;
     EXPECT_EQ(got.restore, want.restore) << wins;
+    EXPECT_EQ(got.fullHeal, want.fullHeal) << wins;
   }
 }
-TEST(PokemonGame, TrailSuppliesKeepHourlyCadencePityAndCap) {
+TEST(PokemonGame, TrailSuppliesKeepHalfHourCadenceHourlyStonePityAndCap) {
   PokemonState s;
   ASSERT_TRUE(startNewGame(s, 25, low));
   s.battleProgress = 8;
   s.bag = {};
   s.bag[BagItem::UltraBall] = s.bag[BagItem::FullRestore] = 98;
-  applyCreditedMinutes(s, 59, low);
+  applyCreditedMinutes(s, 29, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 98);
   applyCreditedMinutes(s, 1, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
   EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
-  applyCreditedMinutes(s, 60, low);
+  applyCreditedMinutes(s, 30, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
   EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
-  // Nine dry hours guarantee the tenth item without touching balls or medicine.
+  // Nine dry hours (18 half-hour checks) guarantee the tenth hourly stone without touching balls or medicine.
   s.bag = {};
   s.stoneMisses = 0;
   applyCreditedMinutes(s, 9 * 60, high);
@@ -184,7 +197,7 @@ TEST(PokemonGame, TownOnlyRollsWildAndProtectsUncaughtQueue) {
   EXPECT_EQ(s.trainerCount, 0);
   EXPECT_EQ(s.wild[0].speciesId, 30);
   markSpecies(s.caught, 31);
-  applyCreditedMinutes(s, 15, low);
+  applyCreditedMinutes(s, 10, low);
   EXPECT_EQ(s.wildCount, 4);
   EXPECT_EQ(s.wild[0].speciesId, 30);
   EXPECT_EQ(s.wild[1].speciesId, 32);
@@ -197,26 +210,49 @@ TEST(PokemonGame, CaveMewtwoAndFinalMew) {
   EXPECT_FALSE(flyToArea(s, MAP_CERULEAN_CAVE));
   s.battleProgress = 13;
   ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
-  applyCreditedMinutes(s, 15, low);
+  applyCreditedMinutes(s, 10, low);
   EXPECT_EQ(s.wild[0].speciesId, 150);
   EXPECT_EQ(s.wild[0].level, 70);
   for (int i = 1; i <= 150; ++i) markSpecies(s.caught, i);
-  applyCreditedMinutes(s, 15, low);
+  applyCreditedMinutes(s, 10, low);
   EXPECT_EQ(s.wild[1].speciesId, 151);
   EXPECT_EQ(s.wild[1].level, 70);
 }
-TEST(PokemonGame, BothPostGameClassesStayWithinRange) {
+TEST(PokemonGame, FixedTrainersSkipRevisitAndPostGameRematches) {
+  EXPECT_EQ(kantoTrainerCount(), 42);
+  PokemonState s;
+  startNewGame(s, 1, low);
+  ASSERT_TRUE(applyCreditedMinutes(s, 1, low));  // Route 1
+  toggleCamp(s);
+  ASSERT_TRUE(applyCreditedMinutes(s, 29, high));
+  ASSERT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  // Skip without setting defeated bit -> re-encounters Trainer #0 on next check.
+  ASSERT_TRUE(dismissRoadTrainer(s, 0));
+  EXPECT_EQ(defeatedTrainerCount(s.defeatedTrainers), 0);
+  ASSERT_TRUE(applyCreditedMinutes(s, 30, high));
+  ASSERT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  // Defeating both Route 1 trainers prevents further pre-Champion spawns there.
+  s.defeatedTrainers = (uint64_t{1} << 0) | (uint64_t{1} << 1);
+  ASSERT_TRUE(dismissRoadTrainer(s, 0));
+  EXPECT_EQ(defeatedTrainerCount(s.defeatedTrainers), 2);
+  ASSERT_TRUE(applyCreditedMinutes(s, 60, high));
+  EXPECT_EQ(s.trainerCount, 0);
+  // Post-Champion on a cleared route falls back to repeatable Lv55-75 Ace/Cooltrainer rematches.
   for (auto rng : {low, high}) {
-    PokemonState s;
-    startNewGame(s, 1, low);
-    s.battleProgress = 13;
-    s.trainerMisses = 3;
-    applyCreditedMinutes(s, 30, rng);
-    ASSERT_EQ(s.trainerCount, 1);
-    const auto t = s.trainers[0];
+    PokemonState post;
+    startNewGame(post, 1, low);
+    post.battleProgress = CHAMPION_GYM_INDEX;
+    post.defeatedTrainers = (uint64_t{1} << 0) | (uint64_t{1} << 1);
+    post.trainerMisses = 3;
+    applyCreditedMinutes(post, 30, rng);
+    ASSERT_EQ(post.trainerCount, 1);
+    const auto t = post.trainers[0];
+    EXPECT_EQ(t.trainerId, REMATCH_TRAINER_ID);
     EXPECT_EQ(t.level, rng.below == low.below ? 55 : 75);
     EXPECT_EQ(t.trainerClass, rng.below == low.below ? TrainerClass::Ace : TrainerClass::Cooltrainer);
-    auto& team = s.savedBattle.team;
+    auto& team = post.savedBattle.team;
     ASSERT_EQ(buildTrainerTeam(t, team), 3);
     for (int i = 0; i < 3; ++i) {
       EXPECT_GE(team[i].level, 55);
@@ -323,6 +359,25 @@ TEST(PokemonGame, MedicineOutsideBattle) {
   s.bag[BagItem::FullRestore] = 1;
   ASSERT_TRUE(heal(s, BagItem::FullRestore, 0));
   EXPECT_EQ(p.status, Ailment::None);
+  // Revive works only on fainted Pokemon and restores half max HP (min 1) while clearing status.
+  s.bag[BagItem::Revive] = 1;
+  EXPECT_FALSE(heal(s, BagItem::Revive, 0));
+  p.hp = 0;
+  p.status = Ailment::Poison;
+  ASSERT_TRUE(heal(s, BagItem::Revive, 0));
+  EXPECT_EQ(p.hp, std::max<uint16_t>(1, recordMaxHp(p) / 2));
+  EXPECT_EQ(p.status, Ailment::None);
+  EXPECT_EQ(s.bag[BagItem::Revive], 0);
+  // Full Heal cures any status on conscious Pokemon only.
+  s.bag[BagItem::FullHeal] = 1;
+  EXPECT_FALSE(heal(s, BagItem::FullHeal, 0));
+  p.status = Ailment::Paralysis;
+  p.hp = 0;
+  EXPECT_FALSE(heal(s, BagItem::FullHeal, 0));
+  p.hp = recordMaxHp(p);
+  ASSERT_TRUE(heal(s, BagItem::FullHeal, 0));
+  EXPECT_EQ(p.status, Ailment::None);
+  EXPECT_EQ(s.bag[BagItem::FullHeal], 0);
 }
 TEST(PokemonGame, StoneSwapFlyAndForfeit) {
   PokemonState s;

@@ -63,7 +63,7 @@ bool ready(const PokemonRecord& p, EvolutionItem item) {
 void Inventory::load(const PokemonBag& bag, bool field, bool wild) {
   size = 0;
   for (auto item : {BagItem::PokeBall, BagItem::GreatBall, BagItem::UltraBall, BagItem::Potion, BagItem::SuperPotion,
-                    BagItem::HyperPotion, BagItem::FullRestore})
+                    BagItem::HyperPotion, BagItem::Revive, BagItem::FullRestore, BagItem::FullHeal})
     if (bag[item] && (field || wild || item > BagItem::UltraBall)) ids[size++] = static_cast<uint8_t>(item);
   if (field)
     for (uint8_t id = 1; id <= static_cast<uint8_t>(EvolutionItem::LinkCable); ++id)

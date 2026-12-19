@@ -3,10 +3,12 @@
 
 #include "PokemonGame.h"
 #include "PokemonSaveBytes.h"
+#include "PokemonTrainers.h"
 
 namespace pokemon {
 namespace {
-constexpr uint16_t VERSION = 1;
+constexpr uint16_t VERSION_V1 = 1;
+constexpr uint16_t VERSION = 2;
 constexpr size_t CRC_OFFSET = SAVE_HEADER_BYTES - 4;
 uint32_t checksum(const uint8_t* bytes, size_t length) {
   return save::crc32(bytes + SAVE_HEADER_BYTES, length - SAVE_HEADER_BYTES, save::crc32(bytes, CRC_OFFSET));
@@ -99,7 +101,7 @@ bool fighter(IO& io, Fighter& f) {
             f.trappedTurnsRemaining, f.badgeBoostMask);
 }
 template <class IO, class State>
-bool payload(IO& io, State& s, uint32_t& rng) {
+bool payload(IO& io, State& s, uint32_t& rng, uint16_t version) {
   auto& m = s.map;
   auto& b = s.savedBattle;
   if (!io(rng, s.bankedMinutes, s.readingMinutes, s.starterSpeciesId, s.battleProgress, s.gauntletRound) ||
@@ -109,6 +111,14 @@ bool payload(IO& io, State& s, uint32_t& rng) {
       !io(s.wildMisses, s.trainerMisses, s.stoneMisses, s.wildCount, s.trainerCount) || s.wildCount > WILD_CAPACITY ||
       s.trainerCount > TRAINER_CAPACITY)
     return false;
+  if (version >= VERSION) {
+    uint32_t lo = static_cast<uint32_t>(s.defeatedTrainers);
+    uint32_t hi = static_cast<uint32_t>(s.defeatedTrainers >> 32);
+    if (!io(lo, hi)) return false;
+    if constexpr (!std::is_const_v<State>) s.defeatedTrainers = uint64_t(lo) | (uint64_t(hi) << 32);
+  } else if constexpr (!std::is_const_v<State>) {
+    s.defeatedTrainers = 0;
+  }
   for (uint8_t i = 0; i < s.wildCount; ++i) {
     auto& w = s.wild[i];
     if (!io(w.speciesId, w.level, w.gender)) return false;
@@ -116,12 +126,22 @@ bool payload(IO& io, State& s, uint32_t& rng) {
   for (uint8_t i = 0; i < s.trainerCount; ++i) {
     auto& t = s.trainers[i];
     if (!io(t.seed, t.trainerClass, t.level)) return false;
+    if (version >= VERSION) {
+      if (!io(t.trainerId)) return false;
+    } else if constexpr (!std::is_const_v<State>) {
+      t.trainerId = REMATCH_TRAINER_ID;
+    }
   }
   if (!io(b.kind)) return false;
   if (b.kind == BattleKind::None) return true;
   if (!io(b.wildGender, b.gymIndex, b.playerSlot, b.foeSlot, b.foeCount, b.participants, b.runAttempts) ||
       b.foeCount > b.team.size())
     return false;
+  if (version >= VERSION) {
+    if (!io(b.trainerId)) return false;
+  } else if constexpr (!std::is_const_v<State>) {
+    b.trainerId = REMATCH_TRAINER_ID;
+  }
   for (uint8_t i = 0; i < b.foeCount; ++i) {
     auto& foe = b.team[i];
     if (!io(foe.speciesId, foe.level) || !io.bytes(foe.moves.data(), foe.moves.size())) return false;
@@ -188,6 +208,11 @@ bool validBattle(const PokemonState& s) {
       return false;
   } else if (b.gymIndex || s.gauntletRound || b.foeCount > 3)
     return false;
+  if (b.kind == BattleKind::Road) {
+    if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId >= kantoTrainerCount()) return false;
+  } else if (b.trainerId != REMATCH_TRAINER_ID) {
+    return false;
+  }
   for (uint8_t i = 0; i < b.foeCount; ++i) {
     const auto& foe = b.team[i];
     if (!speciesData(foe.speciesId) || !validLevel(foe.level)) return false;
@@ -232,10 +257,11 @@ bool validSaveState(const PokemonState& s) {
     return false;
   if (!s.starterSpeciesId) {
     if (s.party.count || s.box.count || s.readingMinutes || s.battleProgress || s.wildCount || s.trainerCount ||
-        s.map.highestUnlockedArea || s.map.camping)
+        s.map.highestUnlockedArea || s.map.camping || s.defeatedTrainers)
       return false;
   } else if (!isStarterSpecies(s.starterSpeciesId) || !s.party.count || s.bankedMinutes)
     return false;
+  if (kantoTrainerCount() < 64 && (s.defeatedTrainers >> kantoTrainerCount()) != 0) return false;
   for (uint8_t i = 0; i < s.party.count; ++i)
     if (!validRecord(s.party.members[i], s.caught)) return false;
   for (uint8_t i = 0; i < s.box.count; ++i)
@@ -244,14 +270,17 @@ bool validSaveState(const PokemonState& s) {
     if (!validGender(s.wild[i].speciesId, s.wild[i].gender) || !validLevel(s.wild[i].level)) return false;
   for (uint8_t i = 0; i < s.trainerCount; ++i) {
     const auto& t = s.trainers[i];
-    if (t.trainerClass > TrainerClass::Cooltrainer || t.level < 2 || t.level > 100) return false;
+    if (t.trainerClass > LAST_TRAINER_CLASS || t.level < 2 || t.level > 100 ||
+        (t.trainerId != REMATCH_TRAINER_ID && t.trainerId >= kantoTrainerCount()))
+      return false;
   }
   return validBattle(s);
 }
 
 bool inspectSave(const uint8_t* bytes, size_t length, SaveHeader& header) {
-  if (!bytes || length < SAVE_HEADER_BYTES || length > MAX_SAVE_BYTES || std::memcmp(bytes, "PKSV", 4) ||
-      save::read16(bytes + 4) != VERSION || !save::read32(bytes + 6) ||
+  if (!bytes || length < SAVE_HEADER_BYTES || length > MAX_SAVE_BYTES || std::memcmp(bytes, "PKSV", 4)) return false;
+  const uint16_t version = save::read16(bytes + 4);
+  if ((version != VERSION_V1 && version != VERSION) || !save::read32(bytes + 6) ||
       save::read32(bytes + 10) != length - SAVE_HEADER_BYTES ||
       save::read32(bytes + CRC_OFFSET) != checksum(bytes, length))
     return false;
@@ -262,7 +291,8 @@ bool inspectSave(const uint8_t* bytes, size_t length, SaveHeader& header) {
 size_t encodeSave(const PokemonState& s, uint32_t rng, uint32_t generation, uint8_t* bytes, size_t capacity) {
   if (!bytes || capacity < SAVE_HEADER_BYTES || !generation || !validSaveState(s)) return 0;
   Writer out{bytes, capacity};
-  if (!out.bytes("PKSV", 4) || !out(VERSION, generation, uint32_t{0}, uint32_t{0}) || !payload(out, s, rng)) return 0;
+  if (!out.bytes("PKSV", 4) || !out(VERSION, generation, uint32_t{0}, uint32_t{0}) || !payload(out, s, rng, VERSION))
+    return 0;
   const size_t length = capacity - out.left;
   save::write32(bytes + 10, length - SAVE_HEADER_BYTES);
   save::write32(bytes + CRC_OFFSET, checksum(bytes, length));
@@ -271,9 +301,10 @@ size_t encodeSave(const PokemonState& s, uint32_t rng, uint32_t generation, uint
 
 bool decodeSave(const uint8_t* bytes, size_t length, PokemonState& s, uint32_t& rng, SaveHeader& header) {
   if (!inspectSave(bytes, length, header)) return false;
+  const uint16_t version = save::read16(bytes + 4);
   save::reset(s);
   Reader in{bytes + SAVE_HEADER_BYTES, length - SAVE_HEADER_BYTES};
-  return payload(in, s, rng) && !in.left && validSaveState(s);
+  return payload(in, s, rng, version) && !in.left && validSaveState(s);
 }
 }  // namespace pokemon
 #endif

@@ -19,7 +19,9 @@ enum class BagItem : uint8_t {
   Potion = 11,
   SuperPotion = 12,
   HyperPotion = 13,
-  FullRestore = 17
+  Revive = 15,
+  FullRestore = 17,
+  FullHeal = 23
 };
 
 struct PokemonRecord {
@@ -56,11 +58,33 @@ struct WildEncounter {
   uint8_t level = 0;
   Gender gender = Gender::Unknown;
 };
-enum class TrainerClass : uint8_t { Youngster, BugCatcher, Hiker, Swimmer, Ace, Cooltrainer };
+enum class TrainerClass : uint8_t {
+  Youngster,
+  BugCatcher,
+  Hiker,
+  Swimmer,
+  Ace,
+  Cooltrainer,
+  Lass,
+  RocketGrunt,
+  SuperNerd,
+  Pokemaniac,
+  Channeler,
+  Gambler,
+  Beauty,
+  Biker,
+  Fisher,
+  BirdKeeper,
+  BlackBelt,
+  Juggler
+};
+constexpr TrainerClass LAST_TRAINER_CLASS = TrainerClass::Juggler;
+constexpr uint8_t REMATCH_TRAINER_ID = 0xFF;
 struct RoadTrainer {
   uint32_t seed = 0;
   TrainerClass trainerClass = TrainerClass::Youngster;
   uint8_t level = 0;
+  uint8_t trainerId = REMATCH_TRAINER_ID;
 };
 enum class BattleKind : uint8_t { None, Wild, Road, League };
 struct SavedBattle {
@@ -72,6 +96,7 @@ struct SavedBattle {
   uint8_t playerSlot = 0, foeSlot = 0, foeCount = 0;
   uint8_t participants = 0;
   uint8_t runAttempts = 0;
+  uint8_t trainerId = REMATCH_TRAINER_ID;
 };
 
 // Caller-owned runtime model. Serialize fields explicitly, never dump struct padding.
@@ -84,6 +109,7 @@ struct PokemonState {
   SavedBattle savedBattle{};
   std::array<WildEncounter, WILD_CAPACITY> wild{};
   std::array<RoadTrainer, TRAINER_CAPACITY> trainers{};
+  uint64_t defeatedTrainers = 0;
   uint32_t bankedMinutes = 0;
   uint32_t readingMinutes = 0;
   uint16_t starterSpeciesId = 0;

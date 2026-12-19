@@ -46,7 +46,7 @@ void displayName(char* dest, size_t size, const PokemonRecord& p);
 unsigned markedCount(const PokedexBits& bits);
 bool ready(const PokemonRecord& p, EvolutionItem item = EvolutionItem::None);
 struct Inventory {
-  uint8_t ids[13]{};
+  uint8_t ids[15]{};
   int size = 0;
   void load(const PokemonBag& bag, bool field, bool wild);
 };

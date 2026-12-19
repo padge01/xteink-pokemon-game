@@ -79,6 +79,36 @@ bool PokemonService::flush() {
   return true;
 }
 
+bool PokemonService::switchSlot(uint8_t slot) {
+  if (slot >= SAVE_SLOT_COUNT || battlePhase() != BattlePhase::Inactive) return false;
+  if (dirty() && !flush()) return false;
+  const uint8_t previous = PokemonStore::activeSlot();
+  if (slot == previous && state_) return true;
+  if (!PokemonStore::setActiveSlot(slot)) return false;
+  auto candidate = makeUniqueNoThrow<PokemonState>();
+  if (!candidate) {
+    LOG_ERR("PKMN", "Cannot allocate %zu state bytes for slot switch", sizeof(PokemonState));
+    PokemonStore::setActiveSlot(previous);
+    return false;
+  }
+  uint32_t nextRng = rngState_;
+  PokemonStore nextStore;
+  if (!nextStore.load(*candidate, nextRng)) {
+    PokemonStore::setActiveSlot(previous);
+    return false;
+  }
+  store_ = nextStore;
+  state_ = std::move(candidate);
+  battle_.emplace(*state_);
+  rngState_ = nextRng;
+  unapplied_ = 0;
+  recentMinutes_ = 0;
+  recentXp_ = 0;
+  dirty_ = false;
+  importing_ = false;
+  return true;
+}
+
 const PokemonState* PokemonService::state() { return ensureLoaded() ? state_.get() : nullptr; }
 bool PokemonService::hasActiveSave() { return ensureLoaded() && state_->starterSpeciesId; }
 bool PokemonService::hasLegacySave() {

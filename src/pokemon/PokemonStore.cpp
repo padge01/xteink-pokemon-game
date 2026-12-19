@@ -9,7 +9,12 @@
 namespace pokemon {
 namespace {
 constexpr auto SLEEP_CARD = "/.crosspoint/pokemon-sleep";
-constexpr const char* CURRENT[] = {"/.crosspoint/pokemon-save-a.bin", "/.crosspoint/pokemon-save-b.bin"};
+constexpr auto SLOT_FILE = "/.crosspoint/pokemon-slot";
+constexpr const char* SLOT_FILES[SAVE_SLOT_COUNT][2] = {
+    {"/.crosspoint/pokemon-save-a.bin", "/.crosspoint/pokemon-save-b.bin"},
+    {"/.crosspoint/pokemon-save2-a.bin", "/.crosspoint/pokemon-save2-b.bin"},
+    {"/.crosspoint/pokemon-save3-a.bin", "/.crosspoint/pokemon-save3-b.bin"},
+};
 constexpr const char* LEGACY[] = {"/.crosspoint/pokemon-a.bin", "/.crosspoint/pokemon-b.bin"};
 
 // One transient 10 KiB buffer shared by both slots and read-back, off the task stack.
@@ -58,24 +63,25 @@ ReadStatus readFile(const char* path, uint8_t* bytes, size_t& length) {
 bool isKnownOldOrCorruptCurrent(const uint8_t* bytes, size_t length, bool oversized) {
   if (length < 6) return !oversized;
   if (std::memcmp(bytes, "PKSV", 4) != 0) return !oversized;
-  return save::read16(bytes + 4) <= 1;
+  return save::read16(bytes + 4) <= 2;
 }
 
-bool readCurrent(uint8_t slot, uint8_t* bytes, size_t& length, SaveHeader& header, bool loading = false,
-                 bool* sawOversizedProtected = nullptr) {
-  const auto status = readFile(CURRENT[slot], bytes, length);
+bool readCurrent(uint8_t slotIndex, uint8_t bank, uint8_t* bytes, size_t& length, SaveHeader& header,
+                 bool loading = false, bool* sawOversizedProtected = nullptr) {
+  const char* path = SLOT_FILES[slotIndex][bank];
+  const auto status = readFile(path, bytes, length);
   if (status == ReadStatus::Error) return false;
   header = {};
   if (status == ReadStatus::Absent) return true;
   if (status == ReadStatus::Oversized) {
     const bool safeToReplace = isKnownOldOrCorruptCurrent(bytes, length, true);
     if (!safeToReplace && sawOversizedProtected) *sawOversizedProtected = true;
-    // On load, skip the oversized slot so another valid v1 slot can still load.
+    // On load, skip the oversized slot so another valid v1/v2 slot can still load.
     // On save, refuse to overwrite future versions or unprovable oversized files.
     return loading || safeToReplace;
   }
   if (!length || inspectSave(bytes, length, header)) return true;
-  LOG_ERR("PKMN", "Invalid save header or checksum in %s", CURRENT[slot]);
+  LOG_ERR("PKMN", "Invalid save header or checksum in %s", path);
   // Leave future formats untouched.
   return loading || isKnownOldOrCorruptCurrent(bytes, length, false);
 }
@@ -188,18 +194,90 @@ bool PokemonStore::setSleepCardEnabled(bool enabled) {
   return true;
 }
 
+uint8_t PokemonStore::activeSlot() {
+  if (!Storage.ready() || !Storage.exists(SLOT_FILE)) return 0;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", SLOT_FILE, file)) {
+    LOG_ERR("PKMN", "Cannot open %s", SLOT_FILE);
+    return 0;
+  }
+  uint8_t value = 0;
+  const bool ok = file.fileSize64() == 1 && file.read(&value, 1) == 1 && value < SAVE_SLOT_COUNT;
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot read %s", SLOT_FILE);
+    return 0;
+  }
+  return value;
+}
+
+bool PokemonStore::setActiveSlot(uint8_t slot) {
+  if (slot >= SAVE_SLOT_COUNT || !Storage.ensureDirectoryExists("/.crosspoint")) return false;
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", SLOT_FILE, file)) {
+    LOG_ERR("PKMN", "Cannot open %s for writing", SLOT_FILE);
+    return false;
+  }
+  const bool ok = file.write(&slot, 1) == 1 && file.sync();
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot write %s", SLOT_FILE);
+    return false;
+  }
+  return true;
+}
+
+bool PokemonStore::peekSlot(uint8_t slot, SaveSlotSummary& out) {
+  out = {};
+  if (slot >= SAVE_SLOT_COUNT) return false;
+  auto bytes = scratch();
+  if (!bytes) return false;
+  SaveHeader headers[2]{};
+  size_t n = 0;
+  bool sawOversizedProtected = false;
+  if (!readCurrent(slot, 0, bytes.get(), n, headers[0], true, &sawOversizedProtected) ||
+      !readCurrent(slot, 1, bytes.get(), n, headers[1], true, &sawOversizedProtected))
+    return false;
+  uint8_t bank = headers[0].generation > headers[1].generation ? 0 : 1;
+  if (!headers[bank].generation) return true;
+  auto temp = makeUniqueNoThrow<PokemonState>();
+  if (!temp) {
+    LOG_ERR("PKMN", "Cannot allocate %zu peek state bytes", sizeof(PokemonState));
+    return false;
+  }
+  for (unsigned pass = 0; pass < 2 && headers[bank].generation; ++pass) {
+    if ((pass || !bank) && readFile(SLOT_FILES[slot][bank], bytes.get(), n) != ReadStatus::Ok) return false;
+    SaveHeader header;
+    uint32_t seed = 0;
+    if (decodeSave(bytes.get(), n, *temp, seed, header) && same(header, headers[bank])) {
+      if (temp->starterSpeciesId && temp->party.count) {
+        out.occupied = true;
+        out.leadSpeciesId = temp->party.members[0].speciesId;
+        out.leadLevel = temp->party.members[0].level;
+        out.badges = temp->battleProgress > GYM_TOWN_COUNT ? GYM_TOWN_COUNT : temp->battleProgress;
+        uint16_t caught = 0;
+        for (uint16_t id = 1; id <= KANTO_SPECIES_COUNT; ++id) caught += isSpeciesMarked(temp->caught, id);
+        out.caught = caught;
+        out.readingMinutes = temp->readingMinutes;
+      }
+      return true;
+    }
+    bank ^= 1;
+  }
+  return true;
+}
+
 bool PokemonStore::load(PokemonState& state, uint32_t& rng) {
   loaded_ = false;
   attempted_ = {};
+  slotIndex_ = activeSlot();
   auto bytes = scratch();
   size_t n = 0;
   bool sawOversizedProtected = false;
-  if (!bytes || !readCurrent(0, bytes.get(), n, slots_[0], true, &sawOversizedProtected) ||
-      !readCurrent(1, bytes.get(), n, slots_[1], true, &sawOversizedProtected))
+  if (!bytes || !readCurrent(slotIndex_, 0, bytes.get(), n, slots_[0], true, &sawOversizedProtected) ||
+      !readCurrent(slotIndex_, 1, bytes.get(), n, slots_[1], true, &sawOversizedProtected))
     return false;
   active_ = slots_[0].generation > slots_[1].generation ? 0 : 1;
   for (unsigned pass = 0; pass < 2 && generation(); ++pass) {
-    if ((pass || !active_) && readFile(CURRENT[active_], bytes.get(), n) != ReadStatus::Ok) return false;
+    if ((pass || !active_) && readFile(SLOT_FILES[slotIndex_][active_], bytes.get(), n) != ReadStatus::Ok) return false;
     SaveHeader header;
     uint32_t seed = 0;
     if (decodeSave(bytes.get(), n, state, seed, header) && same(header, slots_[active_])) {
@@ -207,7 +285,7 @@ bool PokemonStore::load(PokemonState& state, uint32_t& rng) {
       loaded_ = true;
       return true;
     }
-    LOG_ERR("PKMN", "Invalid save payload in %s", CURRENT[active_]);
+    LOG_ERR("PKMN", "Invalid save payload in %s", SLOT_FILES[slotIndex_][active_]);
     active_ ^= 1;
   }
   if (generation() || sawOversizedProtected) return false;
@@ -227,8 +305,8 @@ bool PokemonStore::save(const PokemonState& state, uint32_t rng) {
   size_t n = 0;
   SaveHeader disk;
   // Reject a stale writer, including an import started before another save appeared.
-  if (!readCurrent(active_, bytes.get(), n, disk) || !same(disk, slots_[active_]) ||
-      !readCurrent(target, bytes.get(), n, disk) ||
+  if (!readCurrent(slotIndex_, active_, bytes.get(), n, disk) || !same(disk, slots_[active_]) ||
+      !readCurrent(slotIndex_, target, bytes.get(), n, disk) ||
       (disk.generation && !same(disk, slots_[target]) && !same(disk, attempted_))) {
     LOG_ERR("PKMN", "Save slots changed or unreadable");
     return false;
@@ -239,14 +317,15 @@ bool PokemonStore::save(const PokemonState& state, uint32_t rng) {
     return false;
   }
   FsFile file;
-  if (!Storage.openFileForWrite("PKMN", CURRENT[target], file)) {
-    LOG_ERR("PKMN", "Cannot write %s", CURRENT[target]);
+  if (!Storage.openFileForWrite("PKMN", SLOT_FILES[slotIndex_][target], file)) {
+    LOG_ERR("PKMN", "Cannot write %s", SLOT_FILES[slotIndex_][target]);
     return false;
   }
   attempted_ = {generation() + 1, save::read32(bytes.get() + 14)};
   const bool wrote = file.write(bytes.get(), length) == length && file.sync();
-  if (!file.close() || !wrote || !readCurrent(target, bytes.get(), n, disk) || n != length || !same(disk, attempted_)) {
-    LOG_ERR("PKMN", "Write or verification failed for %s", CURRENT[target]);
+  if (!file.close() || !wrote || !readCurrent(slotIndex_, target, bytes.get(), n, disk) || n != length ||
+      !same(disk, attempted_)) {
+    LOG_ERR("PKMN", "Write or verification failed for %s", SLOT_FILES[slotIndex_][target]);
     return false;
   }
   slots_[target] = disk;

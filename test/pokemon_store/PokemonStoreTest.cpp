@@ -1,5 +1,6 @@
 #include <HalStorage.h>
 #include <Memory.h>
+#include <PokemonGame.h>
 #include <PokemonSaveBytes.h>
 #include <PokemonStore.h>
 #include <gtest/gtest.h>
@@ -97,7 +98,7 @@ TEST_F(PokemonStoreTest, CorruptNewestWithValidChecksumFallsBack) {
 TEST_F(PokemonStoreTest, FutureVersionAllowsReadingOlderSaveButBlocksOverwrite) {
   ASSERT_TRUE(write(5));
   ASSERT_TRUE(write(6));
-  Storage.files.at(B)[4] = 2;
+  Storage.files.at(B)[4] = 3;
   ASSERT_TRUE(store.load(*s, seed));
   EXPECT_EQ(s->bankedMinutes, 5U);
   EXPECT_FALSE(write(7));
@@ -107,7 +108,7 @@ TEST_F(PokemonStoreTest, OversizedFutureVersionInSlotBIsProtected) {
   ASSERT_TRUE(write(5));
   std::vector<uint8_t> future(MAX_SAVE_BYTES + 128, 0xAB);
   std::memcpy(future.data(), "PKSV", 4);
-  future[4] = 2;
+  future[4] = 3;
   future[5] = 0;
   Storage.files[B] = future;
 
@@ -123,7 +124,7 @@ TEST_F(PokemonStoreTest, OversizedFutureVersionInSlotBIsProtected) {
 TEST_F(PokemonStoreTest, OversizedFutureVersionInBothSlotsRefusesLoadAndOverwrite) {
   std::vector<uint8_t> future(MAX_SAVE_BYTES + 64, 0xCD);
   std::memcpy(future.data(), "PKSV", 4);
-  future[4] = 2;
+  future[4] = 3;
   future[5] = 0;
   Storage.files[A] = future;
   Storage.files[B] = future;
@@ -134,6 +135,35 @@ TEST_F(PokemonStoreTest, OversizedFutureVersionInBothSlotsRefusesLoadAndOverwrit
   EXPECT_EQ(Storage.writes, 0U);
   EXPECT_EQ(Storage.files.at(A), future);
   EXPECT_EQ(Storage.files.at(B), future);
+}
+TEST_F(PokemonStoreTest, ThreeSaveSlotsAreIndependentAndSummarized) {
+  EXPECT_EQ(PokemonStore::activeSlot(), 0U);
+  EXPECT_FALSE(PokemonStore::setActiveSlot(3));
+  ASSERT_TRUE(write(11));
+  ASSERT_TRUE(PokemonStore::setActiveSlot(1));
+  EXPECT_EQ(PokemonStore::activeSlot(), 1U);
+  PokemonStore slot1;
+  ASSERT_TRUE(slot1.load(*s, seed));
+  EXPECT_EQ(slot1.generation(), 0U);
+  RandomSource rng{nullptr, [](void*, uint32_t) { return 0U; }};
+  ASSERT_TRUE(startNewGame(*s, 4, rng));
+  s->battleProgress = 2;
+  ASSERT_TRUE(slot1.save(*s, ++seed));
+  EXPECT_TRUE(Storage.files.count("/.crosspoint/pokemon-save2-a.bin"));
+  SaveSlotSummary summary;
+  ASSERT_TRUE(PokemonStore::peekSlot(0, summary));
+  EXPECT_FALSE(summary.occupied);  // Pre-starter bank is not an occupied adventure yet.
+  ASSERT_TRUE(PokemonStore::peekSlot(1, summary));
+  EXPECT_TRUE(summary.occupied);
+  EXPECT_EQ(summary.leadSpeciesId, 4);
+  EXPECT_EQ(summary.leadLevel, 5);
+  EXPECT_EQ(summary.badges, 2);
+  EXPECT_EQ(summary.caught, 1);
+  ASSERT_TRUE(PokemonStore::peekSlot(2, summary));
+  EXPECT_FALSE(summary.occupied);
+  // Corrupt slot file defaults safely back to slot 0.
+  Storage.files["/.crosspoint/pokemon-slot"] = {9};
+  EXPECT_EQ(PokemonStore::activeSlot(), 0U);
 }
 TEST_F(PokemonStoreTest, LegacyInspectionReportsOlderIncompatibleAndReadErrorAndBindsSequence) {
   std::ifstream file(LEGACY_FIXTURE, std::ios::binary);

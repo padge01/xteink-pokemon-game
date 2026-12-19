@@ -186,15 +186,30 @@ TEST_F(PokemonBattleSessionTest, LeagueVictorySuppliesAndCap) {
   winTeam();
   EXPECT_EQ(session.lastRewards()[0].count, 0);
 }
-TEST_F(PokemonBattleSessionTest, OnlyLeagueWinsPaySupplies) {
+TEST_F(PokemonBattleSessionTest, FixedTrainerAndRematchPaySingleSupplyAndTrackDefeat) {
   s.bag = {};
   ASSERT_TRUE(wild());
   winTeam();
-  s.trainers[0] = {17, TrainerClass::Youngster, 42};
+  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+  // Fixed route trainer #0 sets defeated bit and drops +1 supply reward.
+  s.trainers[0] = {0, TrainerClass::Youngster, 3, 0};
   s.trainerCount = 1;
   ASSERT_TRUE(session.startRoadTrainer(0));
   winTeam();
-  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+  EXPECT_EQ(s.defeatedTrainers, uint64_t{1});
+  EXPECT_EQ(session.lastRewards()[0].itemId, static_cast<uint8_t>(BagItem::PokeBall));
+  EXPECT_EQ(session.lastRewards()[0].count, 1);
+  EXPECT_EQ(s.bag[BagItem::PokeBall], 1);
+  // Post-game rematch drops +1 supply reward without setting new fixed trainer bits.
+  s.bag = {};
+  s.trainers[0] = {17, TrainerClass::Youngster, 42, REMATCH_TRAINER_ID};
+  s.trainerCount = 1;
+  ASSERT_TRUE(session.startRoadTrainer(0));
+  winTeam();
+  EXPECT_EQ(s.defeatedTrainers, uint64_t{1});
+  EXPECT_EQ(session.lastRewards()[0].count, 1);
+  // Losing pays nothing.
+  s.bag = {};
   s.map = {5, 5};
   ASSERT_TRUE(session.startLeague(1));
   b.player.currentHp = lead.hp = 1;
@@ -322,6 +337,23 @@ TEST_F(PokemonBattleSessionTest, HealingMedicineAndInvalidUses) {
     EXPECT_EQ(lead.status, item == BagItem::FullRestore ? Ailment::None : Ailment::Paralysis);
     EXPECT_EQ(b.player.currentHp, lead.hp);
   }
+  // Full Heal cures active status without altering HP.
+  s.bag[BagItem::FullHeal] = 1;
+  b.player.currentHp = lead.hp = 50;
+  b.player.status = lead.status = Ailment::Burn;
+  ASSERT_TRUE(session.useItem(BagItem::FullHeal, 0, low).accepted);
+  EXPECT_EQ(lead.status, Ailment::None);
+  EXPECT_EQ(b.player.status, Ailment::None);
+  // Revive revives fainted bench member during battle.
+  ASSERT_TRUE(createRecord(s.party.members[1], 4, 20, low));
+  s.party.count = 2;
+  s.party.members[1].hp = 0;
+  s.party.members[1].status = Ailment::Poison;
+  s.bag[BagItem::Revive] = 1;
+  ASSERT_TRUE(session.useItem(BagItem::Revive, 1, low).accepted);
+  EXPECT_EQ(s.party.members[1].hp, recordMaxHp(s.party.members[1]) / 2);
+  EXPECT_EQ(s.party.members[1].status, Ailment::None);
+  EXPECT_EQ(s.bag[BagItem::Revive], 0);
 }
 TEST_F(PokemonBattleSessionTest, InvalidChoiceStruggleAndEscape) {
   ASSERT_TRUE(wild(143, 70));

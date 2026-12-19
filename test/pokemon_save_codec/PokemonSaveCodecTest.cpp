@@ -44,9 +44,12 @@ TEST_F(PokemonSaveCodecTest, FullCollectionAndBattle) {
     markSpecies(s.seen, id);
   }
   s.box.members[0].pendingMoves = 1U << 4;
+  s.defeatedTrainers = (uint64_t{1} << 0) | (uint64_t{1} << 41);
   PokemonBattleSession session(s);
-  s.trainers[0] = {1234, TrainerClass::Ace, 68};
-  ASSERT_TRUE(session.startRoadTrainer(0));
+  s.trainers[0] = {1234, TrainerClass::Ace, 68, REMATCH_TRAINER_ID};
+  s.trainers[1] = {0, TrainerClass::RocketGrunt, 13, 13};
+  s.trainerCount = 2;
+  ASSERT_TRUE(session.startRoadTrainer(1));
   auto& b = s.savedBattle;
   b.player.attackStage = -3;
   b.opponent.seeded = true;
@@ -60,12 +63,14 @@ TEST_F(PokemonSaveCodecTest, FullCollectionAndBattle) {
   ASSERT_TRUE(session.pause());
   auto n = encode();
   ASSERT_TRUE(decode(n));
+  EXPECT_EQ(loaded->defeatedTrainers, s.defeatedTrainers);
+  EXPECT_EQ(loaded->savedBattle.trainerId, 13);
   EXPECT_EQ(loaded->savedBattle.player.attackStage, -3);
   EXPECT_EQ(loaded->savedBattle.player.forcedMoveId, 19);
   EXPECT_TRUE(loaded->savedBattle.player.invulnerable);
   EXPECT_EQ(loaded->savedBattle.opponent.lastPhysicalDamageTaken, 32);
   EXPECT_TRUE(loaded->savedBattle.opponent.seeded);
-  EXPECT_EQ(loaded->savedBattle.team[2].speciesId, b.team[2].speciesId);
+  EXPECT_EQ(loaded->savedBattle.team[1].speciesId, b.team[1].speciesId);
   EXPECT_EQ(loaded->savedBattle.participants, 63);
   EXPECT_EQ(loaded->box.members[150].speciesId, 151);
   EXPECT_EQ(loaded->box.members[0].pendingMoves, 16);
@@ -75,8 +80,36 @@ TEST_F(PokemonSaveCodecTest, FullCollectionAndBattle) {
   EXPECT_EQ(loaded->map.steps, s.map.steps);
   EXPECT_EQ(loaded->wildCount, s.wildCount);
   EXPECT_EQ(loaded->trainers[0].seed, s.trainers[0].seed);
+  EXPECT_EQ(loaded->trainers[0].trainerId, REMATCH_TRAINER_ID);
   PokemonBattleSession restored(*loaded);
   EXPECT_TRUE(restored.resume());
+}
+TEST_F(PokemonSaveCodecTest, DecodesLegacyV1PayloadAndRejectsFutureV3) {
+  ASSERT_TRUE(startNewGame(*state, 4, rng, "Ember"));
+  const auto n = encode();
+  ASSERT_GT(n, 26U);
+  // Build a valid PKSV v1 buffer by removing the 8-byte defeatedTrainers field right after wildCount/trainerCount.
+  // In v2, the v1 payload is identical except version=1 and no defeatedTrainers uint64.
+  std::vector<uint8_t> v1(data.begin(), data.begin() + n);
+  v1[4] = 1;
+  v1[5] = 0;
+  // Find the defeatedTrainers position by encoding an empty state? Even simpler:
+  // header(18) + rng(4)+banked(4)+reading(4)+starter(2)+progress(1)+gauntlet(1)+map(6)+seen(19)+caught(19)+bag(96)
+  // + party(1 + 60) + box(1) + misses(3)+counts(2) = 18+4+4+4+2+1+1+6+19+19+96+61+1+5 = 241.
+  const size_t defeatedOffset = n - 9;  // 8 bytes defeatedTrainers + 1 byte BattleKind::None
+  ASSERT_EQ(v1[n - 1], static_cast<uint8_t>(BattleKind::None));
+  v1.erase(v1.begin() + defeatedOffset, v1.begin() + defeatedOffset + 8);
+  save::write32(v1.data() + 10, v1.size() - SAVE_HEADER_BYTES);
+  save::write32(v1.data() + 14,
+                save::crc32(v1.data() + SAVE_HEADER_BYTES, v1.size() - SAVE_HEADER_BYTES, save::crc32(v1.data(), 14)));
+  ASSERT_TRUE(decodeSave(v1.data(), v1.size(), *loaded, seed, header));
+  EXPECT_EQ(loaded->defeatedTrainers, 0U);
+  EXPECT_STREQ(loaded->party.members[0].nickname, "Ember");
+  // Reject future version 3.
+  data[4] = 3;
+  save::write32(data.data() + 14,
+                save::crc32(data.data() + SAVE_HEADER_BYTES, n - SAVE_HEADER_BYTES, save::crc32(data.data(), 14)));
+  EXPECT_FALSE(decode(n));
 }
 TEST_F(PokemonSaveCodecTest, TruncationAndCorruptionAcrossEnvelope) {
   auto n = encode();

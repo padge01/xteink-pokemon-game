@@ -23,6 +23,7 @@ pokemon_table(learnsets learnsets Learnsets Learnsets)
 pokemon_table(items items Items ItemData)
 pokemon_table(gyms gyms Gyms GymData)
 pokemon_table(map kanto-map KantoMap KantoMap)
+pokemon_table(trainers trainers Trainers Trainers)
 target_sources(pokemon_rules PRIVATE ${REPO_ROOT}/lib/Pokemon/PokemonTypeChart.cpp)
 
 add_executable(PokemonDataTest PokemonDataTest.cpp)

@@ -72,6 +72,21 @@ void awardSupplies(PokemonBag& bag, uint8_t gym, std::array<BattleReward, 3>& re
     return;
   }
 }
+
+void awardRoadSupply(PokemonBag& bag, uint8_t progress, uint8_t pick, std::array<BattleReward, 3>& rewards) {
+  rewards = {};
+  static constexpr BagItem table[4][3] = {
+      {BagItem::PokeBall, BagItem::Potion, BagItem::Revive},
+      {BagItem::GreatBall, BagItem::SuperPotion, BagItem::Revive},
+      {BagItem::UltraBall, BagItem::HyperPotion, BagItem::Revive},
+      {BagItem::UltraBall, BagItem::FullRestore, BagItem::Revive},
+  };
+  const uint8_t tier = progress >= 8 ? 3 : progress >= 6 ? 2 : progress >= 3 ? 1 : 0;
+  const uint8_t id = static_cast<uint8_t>(table[tier][pick % 3]);
+  const uint8_t before = bag.counts[id];
+  addToBag(bag, id, 1);
+  if (bag.counts[id] > before) rewards[0] = {id, static_cast<uint8_t>(bag.counts[id] - before)};
+}
 }  // namespace
 
 uint16_t victoryShare(uint8_t foeLevel, uint8_t fighterLevel, bool trainer, uint8_t participants) {
@@ -155,7 +170,9 @@ bool PokemonBattleSession::startWild(uint8_t slot, const RandomSource& rng) {
 
 bool PokemonBattleSession::startRoadTrainer(uint8_t slot) {
   if (!available() || s.gauntletRound || slot >= s.trainerCount) return false;
+  const uint8_t trainerId = s.trainers[slot].trainerId;
   b = {};
+  b.trainerId = trainerId;
   b.foeCount = buildTrainerTeam(s.trainers[slot], b.team);
   if (!b.foeCount) return false;
   dismissRoadTrainer(s, slot);
@@ -230,6 +247,13 @@ void PokemonBattleSession::awardXp() {
 BattleStep PokemonBattleSession::finish(BattlePhase result, const BattleTurnResult& turn) {
   lastRewards_ = {};
   if (result == BattlePhase::Lost) recover(s);
+  if (result == BattlePhase::Won && b.kind == BattleKind::Road) {
+    if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId < kantoTrainerCount()) {
+      s.defeatedTrainers |= (uint64_t{1} << b.trainerId);
+    }
+    const uint8_t pick = b.trainerId != REMATCH_TRAINER_ID ? b.trainerId : b.team[0].speciesId;
+    awardRoadSupply(s.bag, s.battleProgress, pick, lastRewards_);
+  }
   if (result == BattlePhase::Won && b.kind == BattleKind::League) {
     s.battleProgress = std::max(s.battleProgress, b.gymIndex);
     awardSupplies(s.bag, b.gymIndex, lastRewards_);
