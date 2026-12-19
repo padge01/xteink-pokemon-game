@@ -17,6 +17,11 @@ void PokemonMapActivity::choose() {
     notice = tr(STR_POKEMON_LEAGUE_FIRST);
     return;
   }
+  const auto& area = *kantoArea(state.map.area);
+  if (selected == state.map.area && area.isTown && partyNeedsRest(state.party)) {
+    notice = service.restInTown() ? tr(STR_POKEMON_PARTY_RESTED) : tr(STR_POKEMON_UNAVAILABLE);
+    return;
+  }
   bool ok = selected != state.map.area                           ? service.flyToArea(selected)
             : selected == MAP_CERULEAN_CAVE && state.map.camping ? service.flyToArea(state.map.highestUnlockedArea)
                                                                  : service.toggleCamp();
@@ -56,9 +61,12 @@ void PokemonMapActivity::paint() {
   terrain();
   const auto& area = *kantoArea(selected);
   int y = ui.dialogue(208, nullptr, false);
+  const bool fly = selected != state.map.area;
+  const bool canRest = !fly && area.isTown && !state.gauntletRound && partyNeedsRest(state.party);
+  const bool resetsSteps = fly && state.map.steps > 0;
   char line[64];
   upper(line, sizeof(line), area.name);
-  ui.text(48, y + 36, line, 3, Align::Left, ui.w - 96);
+  ui.text(48, y + (resetsSteps ? 28 : 36), line, 3, Align::Left, ui.w - 96);
   if (area.isTown)
     snprintf(line, sizeof(line), tr(STR_POKEMON_TOWN_FORMAT),
              area.gymIndex == MAP_LEAGUE_GYM_INDEX ? tr(STR_POKEMON_LEAGUE)
@@ -69,10 +77,11 @@ void PokemonMapActivity::paint() {
     for (const auto& entry : kantoWildPool(selected)) caught += isSpeciesMarked(state.caught, entry.speciesId);
     snprintf(line, sizeof(line), tr(STR_POKEMON_AREA_FORMAT), area.minLevel, area.maxLevel, caught, area.wildCount);
   }
-  ui.text(48, y + 90, line, 2, Align::Left, ui.w - 96);
-  const bool fly = selected != state.map.area;
+  ui.text(48, y + (resetsSteps ? 76 : 90), line, 2, Align::Left, ui.w - 96);
+  if (resetsSteps) ui.text(48, y + 110, tr(STR_POKEMON_RESETS_STEPS), 2, Align::Left, ui.w - 96);
   row(78, y + 151,
       fly                 ? tr(STR_POKEMON_FLY_HERE)
+      : canRest           ? tr(STR_POKEMON_REST_PARTY)
       : state.map.camping ? tr(STR_POKEMON_WALK)
                           : tr(STR_POKEMON_CAMP_HERE),
       true, ui.w - 118);

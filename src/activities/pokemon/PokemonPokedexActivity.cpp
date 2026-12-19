@@ -24,13 +24,6 @@ void PokemonPokedexActivity::back() {
   card = false;
 }
 void PokemonPokedexActivity::choose() { card = !card && isSpeciesMarked(state.caught, species()); }
-void PokemonPokedexActivity::caughtMark(int x, int y) {
-  renderer.fillRoundedRect(x, y, 18, 18, 9, Color::Black);
-  renderer.fillRoundedRect(x + 2, y + 2, 14, 14, 7, Color::White);
-  renderer.fillRect(x + 2, y + 8, 14, 2);
-  renderer.fillRect(x + 6, y + 6, 6, 6);
-  renderer.fillRect(x + 8, y + 8, 2, 2, false);
-}
 void PokemonPokedexActivity::paint() {
   if (card) {
     if (ui.art.card(renderer, species(), Rect{0, 0, ui.w, ui.h})) return;

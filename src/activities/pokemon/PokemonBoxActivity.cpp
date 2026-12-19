@@ -15,6 +15,17 @@ int PokemonBoxActivity::count() const {
       return 2;
   }
 }
+void PokemonBoxActivity::move(int delta) {
+  if (view != View::List) return PokemonScreen::move(delta);
+  const int n = count();
+  if (!n) return;
+  // A page jump stops at either end before wrapping.
+  const int target = std::max(0, std::min(selected + delta, n - 1));
+  if (target == selected)
+    selected = delta > 0 ? 0 : n - 1;
+  else
+    selected = target;
+}
 void PokemonBoxActivity::list() {
   view = View::List;
   selected = std::max(0, std::min(box, int(state.box.count) - 1));
@@ -71,9 +82,8 @@ void PokemonBoxActivity::paint() {
   if (view != View::List) displayName(name, sizeof(name), state.box.members[box]);
   switch (view) {
     case View::List: {
-      constexpr int page = 8;
-      const int start = selected / page * page;
-      for (int i = start; i < std::min(int(state.box.count), start + page); ++i) {
+      const int start = selected / pageSize * pageSize;
+      for (int i = start; i < std::min(int(state.box.count), start + pageSize); ++i) {
         const auto& p = state.box.members[i];
         const int y = 88 + (i - start) * 62;
         if (i == selected) ui.cursor(24, y);
@@ -85,7 +95,8 @@ void PokemonBoxActivity::paint() {
       }
       const int y = ui.dialogue(128, nullptr, false) + 56;
       ui.text(40, y, tr(STR_POKEMON_CHOOSE_PARTY), 2, Align::Left, ui.w - 168);
-      snprintf(line, sizeof(line), tr(STR_POKEMON_PAGE_FORMAT), 1 + start / page, (state.box.count + page - 1) / page);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_PAGE_FORMAT), 1 + start / pageSize,
+               (state.box.count + pageSize - 1) / pageSize);
       ui.text(ui.w - 40, y, line, 2, Align::Right, 88);
       break;
     }

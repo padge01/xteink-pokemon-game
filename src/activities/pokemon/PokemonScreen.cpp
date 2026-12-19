@@ -211,5 +211,12 @@ void PokemonScreen::itemRow(int y, int id, bool active) {
   snprintf(line, sizeof(line), tr(STR_POKEMON_COUNT_FORMAT), state.bag.counts[id]);
   ui.text(ui.w - 52, y, line, 2, Align::Right, 88);
 }
+void PokemonScreen::caughtMark(int x, int y) {
+  renderer.fillRoundedRect(x, y, 18, 18, 9, Color::Black);
+  renderer.fillRoundedRect(x + 2, y + 2, 14, 14, 7, Color::White);
+  renderer.fillRect(x + 2, y + 8, 14, 2);
+  renderer.fillRect(x + 6, y + 6, 6, 6);
+  renderer.fillRect(x + 8, y + 8, 2, 2, false);
+}
 }  // namespace pokemon
 #endif

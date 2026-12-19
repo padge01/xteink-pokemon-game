@@ -72,13 +72,17 @@ void PokemonGymsActivity::paint() {
     level(ui.w - 28, y, high);
   }
   const int gym = selected + 1;
+  const bool leagueWarn = gym == MAP_LEAGUE_GYM_INDEX && state.gauntletRound == 0;
   int top = ui.dialogue(128, nullptr, false);
   upper(line, sizeof(line), destination(gym));
-  ui.center(top + 32, line);
+  ui.center(top + (leagueWarn ? 22 : 32), line);
   if (gym <= GYM_TOWN_COUNT) {
     snprintf(line, sizeof(line), tr(STR_POKEMON_BADGE_FORMAT), gymData(gym)->badgeName,
              gym <= state.battleProgress ? tr(STR_POKEMON_EARNED) : tr(STR_POKEMON_NOT_EARNED));
     ui.center(top + 78, line);
+  } else if (leagueWarn) {
+    ui.center(top + 54, tr(STR_POKEMON_ELITE));
+    ui.center(top + 86, tr(STR_POKEMON_LEAGUE_WARN));
   } else
     ui.center(top + 78, gym == CHAMPION_GYM_INDEX ? tr(STR_POKEMON_CHAMPION) : tr(STR_POKEMON_ELITE));
   ui.footer(canFight(gym) ? tr(STR_POKEMON_FIGHT) : nullptr, true);

@@ -103,6 +103,7 @@ void PokemonHubActivity::onEnter() {
   requestUpdate();
 }
 void PokemonHubActivity::onExit() {
+  pokemonService().clearReadingRecap();
   renderer.setOrientation(previous);
   if (state && !pokemonService().flush()) LOG_ERR("PKMN", "Save still pending on exit");
   Activity::onExit();
@@ -166,20 +167,33 @@ void PokemonHubActivity::journey() {
     ui.text(ui.w - 24, 116, line, 2, Align::Right, 156);
     ui.bar(24, 146, ui.w - 48, 12, steps, road->stepsToNext);
   }
+  const uint32_t recapMinutes = pokemonService().recentReadingMinutes();
+  const uint32_t recapXp = pokemonService().recentReadingXp();
+  const bool hasRecap = recapMinutes > 0;
+  if (hasRecap) {
+    if (recapMinutes >= 60)
+      snprintf(line, sizeof(line), tr(STR_POKEMON_RECAP_HR_FORMAT), recapMinutes / 60, recapMinutes % 60, recapXp);
+    else
+      snprintf(line, sizeof(line), tr(STR_POKEMON_RECAP_MIN_FORMAT), recapMinutes, recapXp);
+    ui.text(ui.w / 2, map.camping ? 152 : 172, line, 2, Align::Center, ui.w - 48);
+  }
   const auto& lead = state->party.members[0];
   const int x = ui.w / 2 + 10;
-  ui.art.front(renderer, lead.speciesId, Rect{x - 208, 170, 192, 180}, 3);
+  const int spriteTop = hasRecap ? 196 : 170;
+  const int spriteHeight = hasRecap ? 140 : 180;
+  ui.art.front(renderer, lead.speciesId, Rect{x - 208, spriteTop, 192, spriteHeight}, 3);
   if (lead.nickname[0])
     snprintf(line, sizeof(line), "%s", lead.nickname);
   else
     upper(line, sizeof(line), speciesData(lead.speciesId)->name);
-  ui.text(x, 200, line, 2, Align::Left, ui.w - x - 24);
+  const int infoTop = hasRecap ? 204 : 200;
+  ui.text(x, infoTop, line, 2, Align::Left, ui.w - x - 24);
   snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), lead.level);
-  ui.text(x, 232, line);
+  ui.text(x, infoTop + 32, line);
   const int maxHp = recordMaxHp(lead);
-  ui.hp(x, 264, ui.w - 32, lead.hp, maxHp);
+  ui.hp(x, infoTop + 64, ui.w - 32, lead.hp, maxHp);
   snprintf(line, sizeof(line), tr(STR_POKEMON_HP_FORMAT), lead.hp, maxHp);
-  ui.text(ui.w - 32, 295, line, 2, Align::Right, 180);
+  ui.text(ui.w - 32, infoTop + 95, line, 2, Align::Right, 180);
   const auto& bag = state->bag;
   const unsigned balls = bag[BagItem::PokeBall] + bag[BagItem::GreatBall] + bag[BagItem::UltraBall];
   const unsigned medicine =

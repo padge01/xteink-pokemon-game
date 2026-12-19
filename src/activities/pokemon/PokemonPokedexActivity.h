@@ -11,7 +11,6 @@ class PokemonPokedexActivity final : public PokemonScreen {
   void move(int delta) override;
   void back() override;
   void choose() override;
-  void caughtMark(int x, int y);
   void paint() override;
 
  public:

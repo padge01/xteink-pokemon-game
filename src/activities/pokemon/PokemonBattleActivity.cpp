@@ -72,6 +72,7 @@ int PokemonBattleActivity::count() const {
   switch (view) {
     case View::Queue:
       return kind == BattleKind::Wild ? state.wildCount : state.trainerCount;
+    case View::Encounter:
     case View::BoxFull:
     case View::Resume:
     case View::ConfirmForfeit:
@@ -93,11 +94,15 @@ void PokemonBattleActivity::onEnter() {
   Activity::onEnter();
   if (kind == BattleKind::None)
     show(View::Resume);
-  else if (kind == BattleKind::Wild && count() == 1 && boxFull()) {
-    wildSlot = 0;
-    show(View::BoxFull);
-  } else if (kind == BattleKind::League || count() == 1)
+  else if (kind == BattleKind::League)
     begin();
+  else if (count() == 0) {
+    finish();
+    return;
+  } else if (count() == 1) {
+    wildSlot = 0;
+    show(View::Encounter);
+  }
   requestUpdate();
 }
 void PokemonBattleActivity::onExit() {
@@ -138,6 +143,8 @@ void PokemonBattleActivity::command() {
 void PokemonBattleActivity::back() {
   if (view == View::ConfirmForfeit)
     show(View::Resume);
+  else if (view == View::Encounter && (kind == BattleKind::Wild ? state.wildCount : state.trainerCount) > 1)
+    show(View::Queue);
   else if (view == View::Target) {
     view = View::Items;
     selected = item;
@@ -161,17 +168,44 @@ void PokemonBattleActivity::selectMoves() {
     slots[0] = BATTLE_MOVE_SLOTS;
     moveCount = 1;
   }
+  int defaultMove = 0;
+  const uint8_t preferred = lastMove[battle.playerSlot];
+  for (int i = 0; i < moveCount; ++i) {
+    if (slots[i] == preferred && preferred < BATTLE_MOVE_SLOTS) {
+      const auto& m = p.moves[preferred];
+      if (forced || (m.currentPp && (!p.disableTurnsRemaining || p.disabledMoveSlot != preferred))) defaultMove = i;
+      break;
+    }
+  }
   show(View::Moves);
+  selected = defaultMove;
 }
 void PokemonBattleActivity::choose() {
   switch (view) {
     case View::Queue:
       wildSlot = selected;
-      if (kind == BattleKind::Wild && boxFull()) {
-        show(View::BoxFull);
+      show(View::Encounter);
+      return;
+    case View::Encounter:
+      if (!selected) {
+        if (kind == BattleKind::Wild && boxFull()) {
+          show(View::BoxFull);
+          return;
+        }
+        begin();
         return;
       }
-      begin();
+      if (!(kind == BattleKind::Wild ? service.dismissWildEncounter(wildSlot) : service.dismissRoadTrainer(wildSlot))) {
+        notice = tr(STR_POKEMON_UNAVAILABLE);
+        return;
+      }
+      if ((kind == BattleKind::Wild ? state.wildCount : state.trainerCount) == 0)
+        finish();
+      else if ((kind == BattleKind::Wild ? state.wildCount : state.trainerCount) == 1) {
+        wildSlot = 0;
+        show(View::Encounter);
+      } else
+        show(View::Queue);
       return;
     case View::BoxFull:
       if (!selected) {
@@ -267,9 +301,10 @@ void PokemonBattleActivity::act() {
   const auto foeSlot = battle.foeSlot;
   BattleStep step;
   const char* action = nullptr;
-  if (view == View::Moves)
+  if (view == View::Moves) {
     step = service.useMove(slots[selected]);
-  else if (view == View::Switch) {
+    if (step.accepted && slots[selected] < BATTLE_MOVE_SLOTS) lastMove[player] = slots[selected];
+  } else if (view == View::Switch) {
     step = service.switchPokemon(selected);
     action = tr(STR_POKEMON_SWITCHED);
   } else if (view == View::Items) {
@@ -321,6 +356,24 @@ void PokemonBattleActivity::act() {
   if (phase == BattlePhase::Caught)
     snprintf(lines[2], sizeof(lines[0]), "%s",
              state.party.count > partySize ? tr(STR_POKEMON_JOINED) : tr(STR_POKEMON_SENT_PC));
+  if (phase == BattlePhase::Won) {
+    const auto& rewards = service.lastRewards();
+    int rewardCount = 0;
+    for (const auto& r : rewards)
+      if (r.count) ++rewardCount;
+    if (rewardCount > 0) {
+      int out = rewardCount >= 3 ? 0 : 1;
+      for (const auto& r : rewards) {
+        if (!r.count || out >= 3) continue;
+        char itemName[24];
+        if (r.itemId == static_cast<uint8_t>(BagItem::PokeBall))
+          snprintf(itemName, sizeof(itemName), "%s", tr(STR_POKEMON_BALL));
+        else
+          upper(itemName, sizeof(itemName), itemData(r.itemId)->name);
+        snprintf(lines[out++], sizeof(lines[0]), tr(STR_POKEMON_REWARD_ITEM_FORMAT), r.count, itemName);
+      }
+    }
+  }
   if (active)
     command();
   else
@@ -438,11 +491,40 @@ void PokemonBattleActivity::picker() {
     const bool wild = kind == BattleKind::Wild;
     ui.header(wild ? tr(STR_POKEMON_WILD) : tr(STR_POKEMON_TRAINER));
     for (int i = 0; i < count(); ++i) {
+      const int y = 126 + i * 98;
       char line[32];
       if (wild) upper(line, sizeof(line), speciesData(state.wild[i].speciesId)->name);
-      row(64, 126 + i * 98, wild ? line : trainerName(state.trainers[i].trainerClass), selected == i);
-      level(ui.w - 36, 126 + i * 98, wild ? state.wild[i].level : state.trainers[i].level);
+      row(64, y, wild ? line : trainerName(state.trainers[i].trainerClass), selected == i, ui.w - 220);
+      if (wild && isSpeciesMarked(state.caught, state.wild[i].speciesId)) {
+        caughtMark(ui.w - 140, y - 1);
+        ui.text(64, y + 28, tr(STR_POKEMON_CAUGHT_TAG));
+      }
+      level(ui.w - 36, y, wild ? state.wild[i].level : state.trainers[i].level);
     }
+  } else if (view == View::Encounter) {
+    const bool wild = kind == BattleKind::Wild;
+    ui.header(wild ? tr(STR_POKEMON_WILD) : tr(STR_POKEMON_TRAINER));
+    char line[32];
+    if (wild) {
+      const auto& enc = state.wild[wildSlot];
+      ui.art.front(renderer, enc.speciesId, Rect{ui.w / 2 - 120, 118, 240, 224}, 3);
+      upper(line, sizeof(line), speciesData(enc.speciesId)->name);
+      ui.center(362, line, 3);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), enc.level);
+      ui.center(404, line);
+      if (isSpeciesMarked(state.caught, enc.speciesId)) {
+        caughtMark(ui.w / 2 - 66, 439);
+        ui.text(ui.w / 2 - 40, 440, tr(STR_POKEMON_CAUGHT_TAG));
+      }
+    } else {
+      const auto& trn = state.trainers[wildSlot];
+      ui.center(240, trainerName(trn.trainerClass), 3);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), trn.level);
+      ui.center(290, line);
+    }
+    int y = ui.dialogue(160, nullptr, false) + 44;
+    row(72, y, tr(STR_POKEMON_FIGHT), selected == 0);
+    row(72, y + 54, tr(STR_POKEMON_SKIP), selected == 1);
   } else if (view == View::BoxFull) {
     ui.header(tr(STR_POKEMON_WILD));
     const auto speciesId = state.wild[wildSlot].speciesId;

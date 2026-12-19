@@ -124,9 +124,22 @@ void PokemonPartyActivity::details() {
   }
   const bool learning = view == View::Learn;
   if (learning) {
-    ui.center(284, tr(STR_POKEMON_REPLACE));
-    upper(line, sizeof(line), moveData(waitingMove(p))->name);
-    ui.center(322, line, 3);
+    const auto* incoming = moveData(waitingMove(p));
+    ui.center(264, tr(STR_POKEMON_REPLACE));
+    upper(line, sizeof(line), incoming->name);
+    ui.center(298, line, 3);
+    char acc[8], pwr[8];
+    if (incoming->accuracy)
+      snprintf(acc, sizeof(acc), "%u", incoming->accuracy);
+    else
+      snprintf(acc, sizeof(acc), "%s", tr(STR_POKEMON_DOUBLE_DASH));
+    if (incoming->power) {
+      snprintf(pwr, sizeof(pwr), "%u", incoming->power);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_MOVE_INFO_FORMAT), typeName(incoming->type), pwr, acc);
+    } else {
+      snprintf(line, sizeof(line), tr(STR_POKEMON_MOVE_STATUS_FORMAT), typeName(incoming->type), acc);
+    }
+    ui.center(338, line);
   } else
     stats(p);
   int top = ui.dialogue(320, nullptr, false);

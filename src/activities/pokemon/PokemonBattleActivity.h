@@ -5,6 +5,7 @@ namespace pokemon {
 class PokemonBattleActivity final : public PokemonScreen {
   enum class View {
     Queue,
+    Encounter,
     BoxFull,
     Resume,
     ConfirmForfeit,
@@ -25,6 +26,7 @@ class PokemonBattleActivity final : public PokemonScreen {
   int moveCount = 0;
   int item = 0;
   uint8_t slots[BATTLE_MOVE_SLOTS]{};
+  uint8_t lastMove[PARTY_SIZE]{};
   uint16_t foe = 0;
   char lines[5][40]{};
   int count() const override;

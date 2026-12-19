@@ -28,6 +28,7 @@ class PokemonScreen : public Activity {
   void partyList(int slot, bool prompts = false);
   void profile(const PokemonRecord& p);
   void itemRow(int y, int id, bool active);
+  void caughtMark(int x, int y);
   static const char* status(Ailment value);
   static const char* condition(const PokemonRecord& p);
   static const char* typeName(PokemonType value);
