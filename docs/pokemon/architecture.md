@@ -630,3 +630,30 @@ copy of a save. No cache reset is needed.
 Disabling stock OTA on `pokemon-x3` reduced the firmware image by 5,136 bytes (from 6,317,136 B to 6,312,000 B), raising OTA headroom to 241,600 B while static RAM increased by 8 bytes (77,428 B → 77,436 B). Both `default/firmware.elf` and `simulator/program` had zero Pokémon symbols under `nm -C`, and stock generated `I18nKeys.h`, `I18nStrings.h`, and `I18nStrings.cpp` matched `4eefdc6c27` byte for byte with `include_pokemon=False` and `--strip-unused`.
 
 All 156 selected C++ CTests passed (147 Pokémon tests + 9 I18n/Language tests), plus all 15 Python `pokemon_art_pack` tests passed under `/usr/bin/python3` (with Pillow). `scripts/package_pokemon_v2_release.py` validated the 1,225-BMP Yellow SD pack (614 base manifest entries).
+
+## v1.0 hardening (Part 2 — B1–B3)
+
+- **B1 — Transient reading recap (`PokemonService`, `PokemonHubActivity`)**: Volatile (non-persisted, zero `PKSV` v1 change) `recentMinutes_` and `recentXp_` counters track active reading minutes and per-member passive XP delta (`after / READING_MINUTES_PER_XP - before / READING_MINUTES_PER_XP`) whenever `credit()` runs with `starterSpeciesId != 0`. The Hub displays `READ <M>M · +<XP> XP` (or `READ <H>H <M>M · +<XP> XP`) and calls `clearReadingRecap()` in `onExit()` so sub-screen visits keep the recap visible.
+- **B2 — Queue eviction protection, caught marks & skip (`PokemonGame`, `PokemonBattleActivity`, `PokemonScreen`)**: When `s.wildCount == WILD_CAPACITY`, `findWild()` protects `Acquisition::Legendary` species from eviction by non-legendaries and picks victims in order: (1) caught non-legendary, (2) duplicate non-legendary, (3) any non-legendary only if incoming is Legendary. `PokemonScreen::caughtMark()` is shared between the Pokédex and wild queue. Selecting any queued wild or road trainer opens `View::Encounter` (`FIGHT` / `SKIP`, preserving `View::BoxFull` protection before consuming a wild encounter).
+- **B3 — Ergonomics (`PokemonGame`, `PokemonBattleSession`, `PokemonService`, `PokemonMapActivity`, `PokemonBoxActivity`, `PokemonPartyActivity`, `PokemonBattleActivity`, `PokemonGymsActivity`)**:
+  - `partyNeedsRest()` / `restInTown()` heal the party in towns when not battling or in the League gauntlet. Map offers `REST · HEAL PARTY` with a `PARTY RESTED!` notice and shows `RESETS ROUTE STEPS` when flying from an active route (`state.map.steps > 0`).
+  - `PokemonService::pendingEventCount()` returns at least `1` while a battle is paused (`savedBattle.kind != BattleKind::None`).
+  - `PokemonBattleSession` tracks transient `std::array<BattleReward, 3> lastRewards_` (actual items added after the 99 cap, cleared on every `begin()`/`finish()`), exposed via `PokemonService::lastRewards()` and rendered in the League victory dialogue alongside XP/level lines.
+  - PC Box (`View::List`) jumps 8 slots per side-button press (`pageStep()` + clamp-before-wrap matching `PokemonPokedexActivity`).
+  - Party `View::Learn` displays the incoming move's type, power, and accuracy (using `--` for 0 power/accuracy).
+  - Battle remembers the last selected legal move slot per party member (`uint8_t lastMove[PARTY_SIZE]{}`).
+  - Gyms displays `5 IN A ROW · NO FLYING` when selecting Lorelei with `gauntletRound == 0`.
+
+### Hardening Part 2 verification
+
+| Build | Linked flash | Static RAM | Firmware image | OTA space left |
+| --- | ---: | ---: | ---: | ---: |
+| `4eefdc6c27` default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Hardening Part 2 default | 6,185,983 | 76,820 | 6,200,704 | 352,896 |
+| Hardening Part 2 pokemon-x3 | 6,300,145 | 77,468 | 6,314,864 | 238,736 |
+
+Stock `default` stayed strictly `+0 B` flash and `+0 B` static RAM vs `4eefdc6c27`, with zero Pokémon symbols under `nm -C` in both `default/firmware.elf` and `simulator/program`, and byte-identical stock generated `I18nKeys.h`, `I18nStrings.h`, and `I18nStrings.cpp` (`include_pokemon=False`, `--strip-unused`). `pokemon-x3` grew by 2,874 B of linked flash, 32 B of static RAM, and 2,864 B of image size vs Part 1 (`6,312,000 B` → `6,314,864 B`, leaving `238,736 B` in the OTA slot).
+
+Largest single-function C3 stack frames in touched screens (`pokemon-x3/firmware.elf`): `PokemonHubActivity::journey()` `224 B`, `PokemonBoxActivity::paint()` `208 B`, `PokemonBattleActivity::arena()` `208 B`, `PokemonScreen::partyList()` `160 B`, `PokemonBattleActivity::picker()` `160 B`, `PokemonPartyActivity::details()` `144 B`, `PokemonMapActivity::paint()` `144 B`, `PokemonGymsActivity::paint()` `144 B`, `PokemonBattleActivity::act()` `144 B`, `PokemonBattleActivity::result()` `128 B`, `PokemonBattleActivity::commands()` `128 B`.
+
+All 161 selected C++ CTests passed (152 Pokémon tests + 9 I18n/Language tests), all 15 Python `pokemon_art_pack` tests passed under `/usr/bin/python3`, and all 6 simulator smoke runs passed (`simulator` and `pokemon-simulator-X3` across default, `--status-bar-feature`, and `--sleep-screen-colors`). Live X3 and X4 simulator screenshots verified Hub reading recap, Party move-learn info, Town Rest, Map reset-steps warning, League 5-in-a-row warning, Gym victory rewards, Queue caught mark, and Encounter Fight/Skip with zero overlap or clipping. Released `firmware-x3-x4.bin` (`SHA-256 52bff0cff4e28f544f20531d45b7acfa73e00ea8b561aca92be2224ac6df9706`) and verified `SHA256SUMS.txt`.

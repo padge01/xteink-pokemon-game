@@ -19,6 +19,9 @@
 
 - On Pokémon builds, when party and PC Box are both full, selecting a wild encounter shows a warning (`PC BOX FULL!` / `CANNOT CATCH`) before consuming the encounter so rare encounters stay safe until you make room or choose `FIGHT ONLY`.
 - On Pokémon builds, v0.1 save opening checks report when only an older snapshot fits, when a v0.1 save exceeds v1 limits, or when reading fails instead of disguising them as a fresh install. Imports verify the previewed snapshot sequence.
+- On Pokémon builds, the Hub shows a transient one-line reading recap (`READ 24M · +12 XP` or `READ 1H 15M · +37 XP`) after an active reading session, clearing when you leave the Hub.
+- On Pokémon builds, wild queues mark already-caught species with a Poké Ball dot and `CAUGHT`, and selecting any queued wild Pokémon or road trainer opens a preview screen with `FIGHT` and `SKIP` (keeping the full-box warning before consuming wild encounters).
+- On Pokémon builds, select the current town on the Map to rest and heal the whole party (`REST · HEAL PARTY`), jump pages in the PC Box with the side buttons, see a move's type, power, and accuracy before replacing a move, remember each party member's last chosen move in battle, view League victory supply rewards in the victory box, and see `5 IN A ROW · NO FLYING` when selecting Lorelei.
 
 ### Changed
 
@@ -27,7 +30,7 @@
 - After a catch, see whether the Pokémon joined your party or went to the PC Box. When a trainer has another Pokémon, the battle summary names it if there's room.
 - Disabled stock CrossInk OTA update checks and installs on Pokémon builds so updating from Settings cannot replace the Pokémon firmware with stock CrossInk.
 - Updated `scripts/package_pokemon_v2_release.py` to validate and package the full 1,225-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
-- The universal X3/X4 Pokémon build uses 6,297,271 bytes of linked flash and 77,436 bytes of static RAM. Its 6,312,000-byte image leaves 241,600 bytes in the OTA slot (5,136 bytes smaller than before disabling stock OTA). Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
+- The universal X3/X4 Pokémon build uses 6,300,145 bytes of linked flash and 77,468 bytes of static RAM. Its 6,314,864-byte image leaves 238,736 bytes in the OTA slot. Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
 
 ### Fixed
 
@@ -38,6 +41,8 @@
 - Kept the 3× wild encounter weight while any reachable evolution in a species' family remains uncaught.
 - Fixed the battle AI estimator to score impossible underleveled OHKO moves as zero damage instead of full HP.
 - Rejected saves with a non-zero `gauntletRound` away from Indigo Plateau and bounded `bankedMinutes` / `applyCreditedMinutes()` against absurd values.
+- Protected Legendary species in the wild encounter queue from eviction by non-legendaries, prioritizing caught non-legendaries and then duplicate non-legendaries before allowing an incoming Legendary to evict a non-legendary.
+- Counted a paused battle in the Home pending badge when no other events are queued, and warned `RESETS ROUTE STEPS` before flying off an in-progress route.
 
 See the [X3/X4 hardware checklist](docs/pokemon/architecture.md#physical-x3-and-x4-checklist) for release testing.
 
