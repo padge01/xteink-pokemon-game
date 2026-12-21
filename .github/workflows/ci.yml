@@ -14,7 +14,62 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      firmware: ${{ steps.detect.outputs.firmware }}
+      site: ${{ steps.detect.outputs.site }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed areas
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          elif git rev-parse HEAD~1 >/dev/null 2>&1; then
+            FILES=$(git diff --name-only HEAD~1 HEAD)
+          else
+            echo "firmware=true" >> "$GITHUB_OUTPUT"
+            echo "site=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FIRMWARE=false
+          SITE=false
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            if [[ "$f" =~ ^site/ ]]; then
+              SITE=true
+            fi
+            if [[ ! "$f" =~ ^(site/|docs/|\.github/workflows/pages\.yml$|[^/]+\.md$|LICENSE(-[A-Za-z0-9]+)?$) ]]; then
+              FIRMWARE=true
+            fi
+          done <<< "$FILES"
+
+          echo "firmware=${FIRMWARE}" >> "$GITHUB_OUTPUT"
+          echo "site=${SITE}" >> "$GITHUB_OUTPUT"
+          echo "Detected changes: firmware=${FIRMWARE}, site=${SITE}"
+
+  site-tests:
+    needs: [changes]
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Run site installer tests
+        run: node --test site/test/*.test.mjs
+
   clang-format:
+    needs: [changes]
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -39,6 +94,8 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
+    needs: [changes]
+    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -57,7 +114,8 @@ jobs:
   build:
     # Firmware artifacts are validated on pull requests; release builds stay
     # in the dedicated release workflow.
-    if: github.event_name == 'pull_request'
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -112,6 +170,8 @@ jobs:
   test-status:
     name: Test Status
     needs:
+      - changes
+      - site-tests
       - build
       - clang-format
       - cppcheck
