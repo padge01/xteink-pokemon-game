@@ -4,6 +4,8 @@
 
 #include "PokemonBattleSession.h"
 #include "PokemonGame.h"
+#include "PokemonSaveCodec.h"
+#include "PokemonTrainers.h"
 namespace {
 using namespace pokemon;
 constexpr RandomSource low{nullptr, [](void*, uint32_t) { return 0U; }};
@@ -53,7 +55,7 @@ TEST_F(PokemonBattleSessionTest, CatchAndKnockoutGiveSameScaledXp) {
   auto caught = session.throwBall(BagItem::PokeBall, low);
   ASSERT_EQ(caught.phase, BattlePhase::Caught);
   EXPECT_EQ(s.bag[BagItem::PokeBall], 9);
-  EXPECT_EQ(lead.totalXp - xp, 22);
+  EXPECT_EQ(lead.totalXp - xp, 34);
   ASSERT_EQ(s.party.count, 2);
   EXPECT_EQ(s.party.members[1].speciesId, 19);
   EXPECT_EQ(s.party.members[1].gender, Gender::Female);
@@ -62,17 +64,24 @@ TEST_F(PokemonBattleSessionTest, CatchAndKnockoutGiveSameScaledXp) {
   ASSERT_TRUE(wild());
   b.opponent.currentHp = 1;
   EXPECT_EQ(session.useMove(0, low).phase, BattlePhase::Won);
-  EXPECT_EQ(lead.totalXp - xp, 44);
+  EXPECT_EQ(lead.totalXp - xp, 68);
   EXPECT_FALSE(session.resume());
 }
 TEST_F(PokemonBattleSessionTest, CatchOverflowToPcAndFullBoxRejectsWithoutSpending) {
   s.party.members.fill(lead);
   s.party.count = 6;
   ASSERT_TRUE(wild(25, 5));
+  b.opponent.currentHp = 1;
+  b.opponent.status = Ailment::Paralysis;
+  b.opponent.moves[0].currentPp = 1;
   s.bag[BagItem::UltraBall] = 2;
   EXPECT_EQ(session.throwBall(BagItem::UltraBall, low).phase, BattlePhase::Caught);
   ASSERT_EQ(s.box.count, 1);
   EXPECT_EQ(s.box.members[0].speciesId, 25);
+  // Caught Pokemon overflowing to PC Box are auto-healed (HP, status, PP).
+  EXPECT_EQ(s.box.members[0].hp, recordMaxHp(s.box.members[0]));
+  EXPECT_EQ(s.box.members[0].status, Ailment::None);
+  EXPECT_EQ(s.box.members[0].moves[0].currentPp, moveData(s.box.members[0].moves[0].moveId)->pp);
   ASSERT_TRUE(wild());
   s.box.count = BOX_SIZE;
   EXPECT_FALSE(session.throwBall(BagItem::UltraBall, low).accepted);
@@ -88,8 +97,8 @@ TEST_F(PokemonBattleSessionTest, ParticipantsSharePerFoeAndBenchGetsNothing) {
   ASSERT_TRUE(session.switchPokemon(1, low).accepted);
   EXPECT_EQ(b.participants, 3);
   ASSERT_EQ(session.throwBall(BagItem::PokeBall, low).phase, BattlePhase::Caught);
-  EXPECT_EQ(lead.totalXp, xp + 11);
-  EXPECT_EQ(s.party.members[1].totalXp, xp + 11);
+  EXPECT_EQ(lead.totalXp, xp + 17);
+  EXPECT_EQ(s.party.members[1].totalXp, xp + 17);
   EXPECT_EQ(s.party.members[2].totalXp, xp);
 }
 TEST_F(PokemonBattleSessionTest, RoadTrainerBonusAndNoTrainerEscape) {
@@ -102,16 +111,17 @@ TEST_F(PokemonBattleSessionTest, RoadTrainerBonusAndNoTrainerEscape) {
   const auto xp = lead.totalXp;
   b.opponent.currentHp = 1;
   ASSERT_TRUE(session.useMove(0, low).accepted);
-  EXPECT_EQ(lead.totalXp - xp, 33);
+  EXPECT_EQ(lead.totalXp - xp, 51);
   EXPECT_EQ(b.foeSlot, 1);
   EXPECT_EQ(s.trainerCount, 0);
-  EXPECT_EQ(victoryShare(40, 40, true, 3), 11);
-  EXPECT_EQ(victoryShare(40, 40, false, 1), 22);
-  EXPECT_GT(victoryShare(40, 20, false, 1), 22);
-  EXPECT_LT(victoryShare(40, 80, false, 1), 22);
+  EXPECT_EQ(victoryShare(40, 40, true, 3), 17);
+  EXPECT_EQ(victoryShare(40, 40, false, 1), 34);
+  EXPECT_GT(victoryShare(40, 20, false, 1), 34);
+  EXPECT_LT(victoryShare(40, 80, false, 1), 34);
 }
 TEST_F(PokemonBattleSessionTest, AllGymsAndGauntletWithFirstWinAndRematchLevels) {
   ASSERT_FALSE(session.startLeague(1));
+  s.defeatedTrainers |= (uint64_t{1} << SILPH_CO_TRAINER_ID);
   for (int pass = 0; pass < 2; ++pass) {
     for (uint8_t gym = 1; gym <= 13; ++gym) {
       uint8_t area = 0;
@@ -155,6 +165,7 @@ TEST_F(PokemonBattleSessionTest, LeagueVictorySuppliesAndCap) {
     return bag.counts;
   };
   // Rematches pay the same supplies as the first win.
+  s.defeatedTrainers |= (uint64_t{1} << SILPH_CO_TRAINER_ID);
   for (int pass = 0; pass < 2; ++pass) {
     for (uint8_t gym = 1; gym <= GYM_COUNT; ++gym) {
       uint8_t area = 0;
@@ -163,7 +174,7 @@ TEST_F(PokemonBattleSessionTest, LeagueVictorySuppliesAndCap) {
       s.bag = {};
       ASSERT_TRUE(session.startLeague(gym));
       winTeam();
-      EXPECT_EQ(s.bag.counts, supplies(gym)) << int(gym);
+      EXPECT_EQ(s.bag.counts, supplies(gym)) << int(gym) << " pass=" << pass;
     }
   }
   s.map = {25, 25};
@@ -239,14 +250,18 @@ TEST_F(PokemonBattleSessionTest, ReleasingFromFullBoxAllowsCatchingAgain) {
   EXPECT_EQ(s.box.count, BOX_SIZE);
   EXPECT_EQ(s.box.members[BOX_SIZE - 1].speciesId, 25);
 }
-TEST_F(PokemonBattleSessionTest, GymWinReleasesBank) {
-  applyCreditedMinutes(s, 420, low);
+TEST_F(PokemonBattleSessionTest, GymWinReleasesHalfRouteBankAndQueuesMilestones) {
+  applyCreditedMinutes(s, 210, low);
   ASSERT_EQ(s.map.area, 5);
-  ASSERT_EQ(s.map.bankedSteps, 120);
+  ASSERT_EQ(s.map.bankedSteps, 30);
+  s.trainerCount = 0;
   ASSERT_TRUE(session.startLeague(1));
   winTeam();
-  EXPECT_EQ(s.map.area, 7);
+  EXPECT_EQ(s.map.area, 6);
+  EXPECT_EQ(s.map.steps, 30);
   EXPECT_EQ(s.map.bankedSteps, 0);
+  // Route 3 (60 min, 3 trainers) has milestones at 15, 30, 45 min -> 2 trainers queued!
+  EXPECT_EQ(s.trainerCount, 2);
 }
 TEST_F(PokemonBattleSessionTest, LossAfterFirstFoeKeepsXpAndBadgesAndResetsGauntlet) {
   s.map = {25, 25};
@@ -412,7 +427,7 @@ TEST_F(PokemonBattleSessionTest, SimultaneousLastKnockoutKeepsXpAndRecovers) {
   const auto xp = lead.totalXp;
   EXPECT_EQ(session.useMove(0, low).phase, BattlePhase::Lost);
   EXPECT_EQ(lead.hp, recordMaxHp(lead));
-  EXPECT_EQ(lead.totalXp, xp + 22);
+  EXPECT_EQ(lead.totalXp, xp + 34);
   EXPECT_TRUE(wild());
 }
 
@@ -429,10 +444,116 @@ TEST_F(PokemonBattleSessionTest, TrainerBonusAppliesToGymEliteAndChampion) {
     harmless();
     b.opponent.currentHp = 1;
     ASSERT_TRUE(session.useMove(0, low).accepted);
-    EXPECT_EQ(lead.totalXp - xp, (level * 55 * 3 + 100) / 200);
+    EXPECT_EQ(lead.totalXp - xp, (level * 85 * 3 + 100) / 200);
     ASSERT_TRUE(session.pause());
     ASSERT_TRUE(forfeitSavedBattle(s));
     EXPECT_EQ(s.gauntletRound, 0);
   }
+}
+
+TEST_F(PokemonBattleSessionTest, OfficerJennySquirtleAndBadge6MasterBall) {
+  // Officer Jenny gives Squirtle Lv15 after beating Lt. Surge (skipped if already owned).
+  for (uint16_t starter : {25, 1, 4, 7}) {
+    PokemonState fresh{};
+    ASSERT_TRUE(startNewGame(fresh, starter, low));
+    createRecord(fresh.party.members[0], 150, 70, low);
+    fresh.party.members[0].moves[0] = {82, moveData(82)->pp};
+    PokemonBattleSession local(fresh);
+
+    auto winGym = [&](uint8_t gym, uint8_t townArea, uint16_t progressBefore) {
+      fresh.map.area = fresh.map.highestUnlockedArea = townArea;
+      fresh.battleProgress = progressBefore;
+      fresh.party.members[0].moves[0].currentPp = moveData(82)->pp;
+      EXPECT_TRUE(local.startLeague(gym));
+      while (local.phase() != BattlePhase::Inactive) {
+        fresh.savedBattle.opponent.currentHp = 1;
+        fresh.savedBattle.opponent.moves = {{{150, 40}}};
+        const auto step = local.useMove(0, low);
+        ASSERT_TRUE(step.accepted);
+        if (step.phase == BattlePhase::Won) break;
+      }
+    };
+
+    // Route 24 boy gives Charmander Lv10 after Misty unless Charmander was the chosen starter.
+    winGym(2, 8, 1);
+    if (starter == 4) {
+      EXPECT_EQ(local.lastGift().speciesId, 0);
+    } else {
+      EXPECT_EQ(local.lastGift().speciesId, 4);
+      EXPECT_EQ(local.lastGift().level, 10);
+      EXPECT_TRUE(local.lastGift().joinedParty);
+      EXPECT_TRUE(isSpeciesMarked(fresh.caught, 4));
+    }
+
+    // Lt. Surge triggers Officer Jenny's Squirtle Lv10 unless Squirtle was the chosen starter.
+    winGym(3, 10, 2);
+    if (starter == 7) {
+      EXPECT_EQ(local.lastGift().speciesId, 0);
+    } else {
+      EXPECT_EQ(local.lastGift().speciesId, 7);
+      EXPECT_EQ(local.lastGift().level, 10);
+      EXPECT_TRUE(local.lastGift().joinedParty);
+      EXPECT_TRUE(isSpeciesMarked(fresh.caught, 7));
+    }
+
+    // Badge 6 (Sabrina) is gated behind Silph Co. Giovanni and does not give the Master Ball.
+    EXPECT_EQ(fresh.bag[BagItem::MasterBall], 0);
+    fresh.map.area = fresh.map.highestUnlockedArea = MAP_SAFFRON_CITY;
+    fresh.battleProgress = 5;
+    EXPECT_FALSE(local.startLeague(6));
+    fresh.defeatedTrainers |= (uint64_t{1} << SILPH_CO_TRAINER_ID);
+    winGym(6, MAP_SAFFRON_CITY, 5);
+    EXPECT_EQ(fresh.bag[BagItem::MasterBall], 0);
+
+    // Rematching Lt. Surge post-Champion never duplicates Squirtle.
+    winGym(3, 10, CHAMPION_GYM_INDEX);
+    EXPECT_EQ(local.lastGift().speciesId, 0);
+  }
+
+  // Silph Co. Giovanni in Saffron City (4-Pokemon team) awards the one-time Master Ball and supports pause/resume.
+  {
+    PokemonState fresh{};
+    ASSERT_TRUE(startNewGame(fresh, 25, low));
+    createRecord(fresh.party.members[0], 150, 70, low);
+    fresh.party.members[0].moves[0] = {82, moveData(82)->pp};
+    markSpecies(fresh.seen, 150);
+    markSpecies(fresh.caught, 150);
+    fresh.map.area = fresh.map.highestUnlockedArea = 19;  // Saffron City
+    fresh.battleProgress = 5;
+    EXPECT_TRUE(silphCoAvailable(fresh));
+    PokemonBattleSession local(fresh);
+    ASSERT_TRUE(local.startSilphCo());
+    EXPECT_EQ(fresh.savedBattle.foeCount, 4);
+    EXPECT_EQ(fresh.savedBattle.trainerId, SILPH_CO_TRAINER_ID);
+    ASSERT_TRUE(local.pause());
+    std::array<uint8_t, 16384> encoded{};
+    const size_t n = encodeSave(fresh, 1, 1, encoded.data(), encoded.size());
+    ASSERT_GT(n, 0U);
+    PokemonState decoded{};
+    uint32_t rngOut = 0;
+    SaveHeader hdr{};
+    ASSERT_TRUE(decodeSave(encoded.data(), n, decoded, rngOut, hdr));
+    ASSERT_TRUE(local.resume());
+    while (local.phase() != BattlePhase::Inactive) {
+      fresh.savedBattle.opponent.currentHp = 1;
+      fresh.savedBattle.opponent.moves = {{{150, 40}}};
+      const auto step = local.useMove(0, low);
+      ASSERT_TRUE(step.accepted);
+      if (step.phase == BattlePhase::Won) break;
+    }
+    EXPECT_EQ(fresh.bag[BagItem::MasterBall], 1);
+    EXPECT_EQ(local.lastRewards()[0].itemId, static_cast<uint8_t>(BagItem::MasterBall));
+    EXPECT_EQ(local.lastRewards()[0].count, 1);
+    EXPECT_FALSE(silphCoAvailable(fresh));
+    EXPECT_FALSE(local.startSilphCo());
+  }
+
+  // Master Ball guarantees catching Mewtwo even on the worst RNG roll.
+  ASSERT_TRUE(wild(150, 70));
+  harmless();
+  s.bag[BagItem::MasterBall] = 1;
+  ASSERT_EQ(session.throwBall(BagItem::MasterBall, high).phase, BattlePhase::Caught);
+  EXPECT_EQ(s.bag[BagItem::MasterBall], 0);
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 150));
 }
 }  // namespace

@@ -80,9 +80,14 @@ void findWild(PokemonState& s, const RandomSource& rng) {
   if (!checkWildDue(s.wildMisses, rng)) return;
   WildEncounter entry;
   if (!rollAreaWildEncounter(s.map.area, s.caught, s.battleProgress, rng, entry.speciesId, entry.level)) return;
+  const bool incomingLegendary = isLegendarySpecies(entry.speciesId);
+  if (incomingLegendary) {
+    for (uint8_t i = 0; i < s.wildCount; ++i) {
+      if (s.wild[i].speciesId == entry.speciesId) return;
+    }
+  }
   if (s.wildCount == WILD_CAPACITY) {
     if (isSpeciesMarked(s.caught, entry.speciesId)) return;
-    const bool incomingLegendary = isLegendarySpecies(entry.speciesId);
     uint8_t victim = s.wildCount;
     for (uint8_t i = 0; i < s.wildCount; ++i) {
       const uint16_t id = s.wild[i].speciesId;
@@ -166,12 +171,14 @@ void addSupply(PokemonBag& bag, const SupplyChance (&row)[5], const RandomSource
   addToBag(bag, static_cast<uint8_t>(row[choice].item));
 }
 
-void trailItems(PokemonState& s, const RandomSource& rng, bool rollStone) {
+void trailItems(PokemonState& s, const RandomSource& rng) {
   const uint8_t tier = supplyTier(s.battleProgress);
   if (rng.below(rng.context, 2) == 0) addSupply(s.bag, TRAIL_BALLS[tier], rng);
   if (rng.below(rng.context, 5) < 2) addSupply(s.bag, TRAIL_MEDICINE[tier], rng);
-  if (!rollStone) return;
-  if (s.stoneMisses < 9 && rng.below(rng.context, 10) != 0) {
+}
+
+void rollTrailStone(PokemonState& s, const RandomSource& rng) {
+  if (s.stoneMisses < STONE_PITY_MISSES && rng.below(rng.context, 5) != 0) {
     ++s.stoneMisses;
     return;
   }
@@ -276,21 +283,45 @@ void grantPartyXp(PokemonState& s, uint8_t slot, uint16_t xp) {
   }
 }
 
+static bool recordKnowsMove(const PokemonRecord& p, uint8_t moveId) {
+  for (const auto& m : p.moves) {
+    if (m.moveId == moveId) return true;
+  }
+  return false;
+}
+
+static void clearPendingMoveId(PokemonRecord& p, uint8_t moveId) {
+  if (!p.pendingMoves || !moveId) return;
+  const auto list = learnsetFor(p.speciesId);
+  for (size_t i = 0; i < list.size() && i < 16; ++i) {
+    if (list[i].moveId == moveId) p.pendingMoves &= static_cast<uint16_t>(~(1U << i));
+  }
+}
+
 uint8_t waitingMove(const PokemonRecord& p) {
   if (!p.pendingMoves) return 0;
   const auto list = learnsetFor(p.speciesId);
-  for (size_t i = 0; i < list.size() && i < 16; ++i)
-    if (p.pendingMoves & (1U << i)) return list[i].moveId;
+  for (size_t i = 0; i < list.size() && i < 16; ++i) {
+    if ((p.pendingMoves & (1U << i)) && !recordKnowsMove(p, list[i].moveId)) return list[i].moveId;
+  }
   return 0;
 }
 
 bool resolveMove(PokemonState& s, uint8_t slot, uint8_t replace) {
   if (battling(s) || slot >= s.party.count || replace > BATTLE_MOVE_SLOTS) return false;
   auto& p = s.party.members[slot];
+  // First prune any pending bits for moves already taught via TM or Relearn.
+  const auto list = learnsetFor(p.speciesId);
+  for (size_t i = 0; i < list.size() && i < 16; ++i) {
+    if ((p.pendingMoves & (1U << i)) && recordKnowsMove(p, list[i].moveId)) {
+      p.pendingMoves &= static_cast<uint16_t>(~(1U << i));
+    }
+  }
   const uint8_t id = waitingMove(p);
   if (!id) return false;
   if (replace < BATTLE_MOVE_SLOTS) p.moves[replace] = {id, moveData(id)->pp};
   p.pendingMoves &= p.pendingMoves - 1;
+  clearPendingMoveId(p, id);
   return true;
 }
 
@@ -353,6 +384,94 @@ bool evolvePokemon(PokemonState& s, uint8_t slot, EvolutionItem item) {
   return false;
 }
 
+uint8_t availableEvolutionItems(const PokemonState& s, uint8_t slot, EvolutionItem* outItems, uint8_t maxOut) {
+  if (slot >= s.party.count) return 0;
+  const auto& p = s.party.members[slot];
+  if (p.pendingMoves) return 0;
+  uint8_t count = 0;
+  for (const auto& rule : evolutionsFor(p.speciesId)) {
+    if (rule.trigger != EvolutionTrigger::Item || p.level < rule.minimumLevel) continue;
+    if (!s.bag.counts[static_cast<uint8_t>(rule.item)]) continue;
+    bool duplicate = false;
+    const uint8_t written = outItems ? std::min(count, maxOut) : 0;
+    for (uint8_t i = 0; i < written; ++i) {
+      if (outItems[i] == rule.item) duplicate = true;
+    }
+    if (duplicate) continue;
+    if (outItems) {
+      if (count >= maxOut) break;
+      outItems[count] = rule.item;
+    }
+    ++count;
+  }
+  return count;
+}
+
+static bool applyNickname(PokemonRecord& p, const char* nickname) {
+  const size_t length = nickname ? std::strlen(nickname) : 0;
+  if (length >= sizeof(p.nickname)) return false;
+  std::memset(p.nickname, 0, sizeof(p.nickname));
+  if (length) std::memcpy(p.nickname, nickname, length);
+  return true;
+}
+
+bool renamePokemon(PokemonState& s, uint8_t slot, const char* nickname) {
+  if (battling(s) || slot >= s.party.count) return false;
+  return applyNickname(s.party.members[slot], nickname);
+}
+
+bool renameBoxPokemon(PokemonState& s, uint8_t boxSlot, const char* nickname) {
+  if (battling(s) || boxSlot >= s.box.count) return false;
+  return applyNickname(s.box.members[boxSlot], nickname);
+}
+
+uint8_t relearnableMoves(const PokemonRecord& p, uint8_t* outMoveIds, uint8_t maxOut) {
+  const auto list = learnsetFor(p.speciesId);
+  uint8_t count = 0;
+  for (size_t i = 0; i < list.size(); ++i) {
+    const auto& entry = list[i];
+    if (entry.level > p.level) continue;
+    if (recordKnowsMove(p, entry.moveId)) continue;
+    bool dup = false;
+    const uint8_t written = outMoveIds ? std::min(count, maxOut) : 0;
+    for (uint8_t j = 0; j < written; ++j) {
+      if (outMoveIds[j] == entry.moveId) dup = true;
+    }
+    if (dup) continue;
+    if (outMoveIds) {
+      if (count >= maxOut) break;
+      outMoveIds[count] = entry.moveId;
+    }
+    ++count;
+  }
+  return count;
+}
+
+bool relearnMove(PokemonState& s, uint8_t slot, uint8_t moveId, uint8_t replaceSlot) {
+  if (battling(s) || slot >= s.party.count || replaceSlot >= BATTLE_MOVE_SLOTS || !moveId) return false;
+  auto& p = s.party.members[slot];
+  const auto* data = moveData(moveId);
+  if (!data || recordKnowsMove(p, moveId)) return false;
+  bool eligible = false;
+  for (const auto& entry : learnsetFor(p.speciesId)) {
+    if (entry.moveId == moveId && entry.level <= p.level) {
+      eligible = true;
+      break;
+    }
+  }
+  if (!eligible) return false;
+  for (auto& m : p.moves) {
+    if (!m.moveId) {
+      m = {moveId, data->pp};
+      clearPendingMoveId(p, moveId);
+      return true;
+    }
+  }
+  p.moves[replaceSlot] = {moveId, data->pp};
+  clearPendingMoveId(p, moveId);
+  return true;
+}
+
 bool startNewGame(PokemonState& s, uint16_t starter, const RandomSource& rng, const char* nickname) {
   auto& p = s.party.members[0];
   if (s.starterSpeciesId || s.party.count || !isStarterSpecies(starter) || !rng.below) return false;
@@ -366,43 +485,54 @@ bool startNewGame(PokemonState& s, uint16_t starter, const RandomSource& rng, co
   markSpecies(s.caught, starter);
   s.bag[BagItem::PokeBall] = 10;
   s.bag[BagItem::Potion] = 2;
-  const auto bank = std::min<uint32_t>(s.bankedMinutes, MAX_BANKED_MINUTES);
   s.bankedMinutes = 0;
-  return applyCreditedMinutes(s, bank, rng);
+  return true;
 }
 
 bool applyCreditedMinutes(PokemonState& s, uint32_t minutes, const RandomSource& rng) {
   if (!minutes) return true;
-  if (!s.starterSpeciesId) {
-    const uint32_t clamped = std::min<uint32_t>(minutes, MAX_BANKED_MINUTES);
-    s.bankedMinutes = std::min<uint32_t>(MAX_BANKED_MINUTES, s.bankedMinutes > MAX_BANKED_MINUTES - clamped
-                                                                 ? MAX_BANKED_MINUTES
-                                                                 : s.bankedMinutes + clamped);
-    return true;
-  }
+  if (!s.starterSpeciesId) return true;
   if (minutes > MAX_BANKED_MINUTES) minutes = MAX_BANKED_MINUTES;
   if (!rng.below || minutes > UINT32_MAX - s.readingMinutes || !kantoMapValid(s.map, s.battleProgress)) return false;
   // Split at the next roll so changing the polling cadence never changes its area or RNG order.
   while (minutes) {
     const uint16_t delta =
         std::min<uint32_t>(minutes, ENCOUNTER_CHECK_MINUTES - s.readingMinutes % ENCOUNTER_CHECK_MINUTES);
+    const uint8_t areaBefore = s.map.area;
+    const uint16_t stepsBefore = s.map.steps;
+    const bool wasCamping = s.map.camping;
     const auto walked = advanceMapSteps(s.map, delta, s.battleProgress);
     if (walked.arrivedInTown && !battling(s)) healParty(s.party);
-    const auto before = s.readingMinutes / READING_MINUTES_PER_XP;
+    const auto before = cumulativeReadingXp(s.readingMinutes);
     s.readingMinutes += delta;
     minutes -= delta;
-    const uint16_t xp = s.readingMinutes / READING_MINUTES_PER_XP - before;
+    const uint16_t xp = static_cast<uint16_t>(cumulativeReadingXp(s.readingMinutes) - before);
     for (uint8_t i = 0; i < s.party.count; ++i) grantPartyXp(s, i, xp);
     if (s.readingMinutes % ENCOUNTER_CHECK_MINUTES == 0) findWild(s, rng);
+    if (!wasCamping && mapAllowsRoadTrainers(areaBefore)) {
+      const auto* prevRoad = kantoArea(areaBefore);
+      const uint16_t stepsAfter = s.map.area == areaBefore ? s.map.steps : (prevRoad ? prevRoad->stepsToNext : 0);
+      queueMilestoneTrainers(s, areaBefore, stepsBefore, stepsAfter);
+    }
+    if (!wasCamping && s.map.area != areaBefore && mapAllowsRoadTrainers(s.map.area)) {
+      queueMilestoneTrainers(s, s.map.area, 0, s.map.steps);
+    }
     if (s.readingMinutes % TRAINER_CHECK_MINUTES == 0 && mapAllowsRoadTrainers(s.map.area) &&
         s.trainerCount < TRAINER_CAPACITY) {
-      if (const auto* fixed = nextFixedTrainer(s.map.area, s.defeatedTrainers, s.trainers, s.trainerCount)) {
-        s.trainers[s.trainerCount++] = {0, fixed->trainerClass, fixed->maxLevel, fixed->id};
-      } else if (s.battleProgress >= CHAMPION_GYM_INDEX && checkDue(s.trainerMisses, rng)) {
+      if (s.map.camping) {
+        if (const auto* fixed = nextFixedTrainer(s.map.area, s.defeatedTrainers, s.trainers, s.trainerCount)) {
+          s.trainers[s.trainerCount++] = {0, fixed->trainerClass, fixed->maxLevel, fixed->id};
+        } else if (s.battleProgress >= CHAMPION_GYM_INDEX && checkDue(s.trainerMisses, rng)) {
+          s.trainers[s.trainerCount++] = rollRoadTrainer(*kantoArea(s.map.area), s.battleProgress, rng);
+        }
+      } else if (s.battleProgress >= CHAMPION_GYM_INDEX &&
+                 !nextFixedTrainer(s.map.area, s.defeatedTrainers, s.trainers, s.trainerCount) &&
+                 checkDue(s.trainerMisses, rng)) {
         s.trainers[s.trainerCount++] = rollRoadTrainer(*kantoArea(s.map.area), s.battleProgress, rng);
       }
     }
-    if (s.readingMinutes % SUPPLY_CHECK_MINUTES == 0) trailItems(s, rng, s.readingMinutes % 60 == 0);
+    if (s.readingMinutes % SUPPLY_CHECK_MINUTES == 0) trailItems(s, rng);
+    if (s.readingMinutes % STONE_CHECK_MINUTES == 0) rollTrailStone(s, rng);
   }
   return true;
 }
@@ -502,10 +632,45 @@ bool releaseFromBox(PokemonState& s, uint8_t slot) {
 }
 bool dismissWildEncounter(PokemonState& s, uint8_t slot) { return removeAt(s.wild, s.wildCount, slot); }
 bool dismissRoadTrainer(PokemonState& s, uint8_t slot) { return removeAt(s.trainers, s.trainerCount, slot); }
+TownGiftInfo availableTownGift(const PokemonState& s) {
+  if (battling(s) || s.gauntletRound) return {};
+  if (s.map.area == MAP_CERULEAN_CITY) {
+    // Cerulean City caretaker gives Bulbasaur (Lv10, available before Misty).
+    if (!isSpeciesMarked(s.caught, 1)) return {1, 10};
+    // Route 24 boy just north of Cerulean gives Charmander (Lv10, fallback if storage was full after Misty).
+    if (s.battleProgress >= 2 && !isSpeciesMarked(s.caught, 4)) return {4, 10};
+  } else if (s.map.area == MAP_VERMILION_CITY && s.battleProgress >= 3) {
+    // Officer Jenny in Vermilion City gives Squirtle (Lv10, fallback if storage was full after Lt. Surge).
+    if (!isSpeciesMarked(s.caught, 7)) return {7, 10};
+  }
+  return {};
+}
+
+GiftClaimResult grantGiftPokemon(PokemonState& s, uint16_t speciesId, uint8_t level, const RandomSource& rng) {
+  if (!speciesId || !level || !rng.below || isSpeciesMarked(s.caught, speciesId)) return {};
+  const bool toParty = s.party.count < PARTY_SIZE;
+  if (!toParty && s.box.count >= BOX_SIZE) return {0, 0, false, true};
+  auto& dest = toParty ? s.party.members[s.party.count] : s.box.members[s.box.count];
+  if (!createRecord(dest, speciesId, level, rng)) return {};
+  if (toParty)
+    ++s.party.count;
+  else
+    ++s.box.count;
+  markSpecies(s.seen, speciesId);
+  markSpecies(s.caught, speciesId);
+  return {speciesId, level, toParty, false};
+}
+
+GiftClaimResult claimTownGift(PokemonState& s, const RandomSource& rng) {
+  const auto info = availableTownGift(s);
+  if (!info.speciesId) return {};
+  return grantGiftPokemon(s, info.speciesId, info.level, rng);
+}
+
 bool forfeitSavedBattle(PokemonState& s) {
   if (!battling(s)) return false;
   if (s.savedBattle.gymIndex >= MAP_LEAGUE_GYM_INDEX) s.gauntletRound = 0;
-  s.savedBattle = {};
+  clearSavedBattle(s.savedBattle);
   return true;
 }
 }  // namespace pokemon

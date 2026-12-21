@@ -10,6 +10,7 @@ namespace pokemon {
 namespace {
 constexpr auto SLEEP_CARD = "/.crosspoint/pokemon-sleep";
 constexpr auto SLOT_FILE = "/.crosspoint/pokemon-slot";
+constexpr auto RECAP_FILE = "/.crosspoint/pokemon-recap";
 constexpr const char* SLOT_FILES[SAVE_SLOT_COUNT][2] = {
     {"/.crosspoint/pokemon-save-a.bin", "/.crosspoint/pokemon-save-b.bin"},
     {"/.crosspoint/pokemon-save2-a.bin", "/.crosspoint/pokemon-save2-b.bin"},
@@ -17,7 +18,7 @@ constexpr const char* SLOT_FILES[SAVE_SLOT_COUNT][2] = {
 };
 constexpr const char* LEGACY[] = {"/.crosspoint/pokemon-a.bin", "/.crosspoint/pokemon-b.bin"};
 
-// One transient 10 KiB buffer shared by both slots and read-back, off the task stack.
+// One transient 16 KiB buffer shared by both slots and read-back, off the task stack.
 std::unique_ptr<uint8_t[]> scratch() {
   auto bytes = makeUniqueNoThrow<uint8_t[]>(MAX_SAVE_BYTES);
   if (!bytes) LOG_ERR("PKMN", "Cannot allocate %zu save bytes", MAX_SAVE_BYTES);
@@ -63,7 +64,7 @@ ReadStatus readFile(const char* path, uint8_t* bytes, size_t& length) {
 bool isKnownOldOrCorruptCurrent(const uint8_t* bytes, size_t length, bool oversized) {
   if (length < 6) return !oversized;
   if (std::memcmp(bytes, "PKSV", 4) != 0) return !oversized;
-  return save::read16(bytes + 4) <= 2;
+  return save::read16(bytes + 4) <= 3;
 }
 
 bool readCurrent(uint8_t slotIndex, uint8_t bank, uint8_t* bytes, size_t& length, SaveHeader& header,
@@ -263,6 +264,47 @@ bool PokemonStore::peekSlot(uint8_t slot, SaveSlotSummary& out) {
     bank ^= 1;
   }
   return true;
+}
+
+void PokemonStore::loadRecap(uint8_t slot, uint32_t& minutes, uint32_t& xp) {
+  minutes = 0;
+  xp = 0;
+  if (!Storage.ready() || !Storage.exists(RECAP_FILE)) return;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", RECAP_FILE, file)) return;
+  uint8_t buf[9]{};
+  const bool ok = file.fileSize64() == sizeof(buf) && file.read(buf, sizeof(buf)) == static_cast<int>(sizeof(buf));
+  file.close();
+  if (!ok || buf[0] != slot) return;
+  minutes = save::read32(buf + 1);
+  xp = save::read32(buf + 5);
+}
+
+void PokemonStore::saveRecap(uint8_t slot, uint32_t minutes, uint32_t xp) {
+  if (!Storage.ready() || !Storage.ensureDirectoryExists("/.crosspoint")) return;
+  if (!minutes) {
+    clearRecap();
+    return;
+  }
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", RECAP_FILE, file)) return;
+  uint8_t buf[9]{};
+  buf[0] = slot;
+  save::write32(buf + 1, minutes);
+  save::write32(buf + 5, xp);
+  file.write(buf, sizeof(buf));
+  file.sync();
+  file.close();
+}
+
+void PokemonStore::clearRecap() {
+  if (!Storage.ready() || !Storage.exists(RECAP_FILE)) return;
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", RECAP_FILE, file)) return;
+  const uint8_t zeros[9]{};
+  file.write(zeros, sizeof(zeros));
+  file.sync();
+  file.close();
 }
 
 bool PokemonStore::load(PokemonState& state, uint32_t& rng) {

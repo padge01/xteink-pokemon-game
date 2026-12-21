@@ -11,13 +11,18 @@ namespace pokemon {
 namespace {
 constexpr uint8_t AREA_COUNT = generated::AREA_COUNT;
 static_assert(AREA_COUNT == MAP_CERULEAN_CAVE + 1);
+static_assert(generated::AREAS[MAP_CERULEAN_CITY].gymIndex == 2);
+static_assert(generated::AREAS[MAP_VERMILION_CITY].gymIndex == 3);
+static_assert(generated::AREAS[MAP_SAFFRON_CITY].gymIndex == 6);
 static_assert(generated::AREAS[MAP_INDIGO_PLATEAU].gymIndex == MAP_LEAGUE_GYM_INDEX);
 static_assert(sizeof(generated::MAP_ART_BITS) == 2880);
 
 bool isGymTown(const MapAreaData& area) { return area.gymIndex != 0 && area.gymIndex <= GYM_TOWN_COUNT; }
 
 uint16_t bankCapFor(uint8_t frontier) {
-  return isGymTown(generated::AREAS[frontier]) ? generated::AREAS[frontier + 1].stepsToNext : 0;
+  return frontier < MAP_INDIGO_PLATEAU && isGymTown(generated::AREAS[frontier])
+             ? generated::AREAS[frontier + 1].stepsToNext / 2
+             : 0;
 }
 
 // Indigo borrows Victory Road. Never borrow the Fly-only cave's pool.
@@ -26,12 +31,13 @@ uint8_t poolAreaFor(uint8_t areaId) {
   return areaId == MAP_INDIGO_PLATEAU ? areaId - 1 : areaId + 1;
 }
 
-uint16_t legendaryFor(uint8_t areaId) {
+uint16_t legendaryFor(uint8_t areaId, uint16_t battleProgress) {
   switch (areaId) {
     case MAP_SEAFOAM_ISLANDS:
       return 144;
     case MAP_ROCK_TUNNEL:
-      return 145;
+      // Power Plant next to Rock Tunnel requires Surf (Badge 5, Fuchsia).
+      return battleProgress >= 5 ? 145 : 0;
     case MAP_VICTORY_ROAD:
       return 146;
     case MAP_CERULEAN_CAVE:
@@ -103,6 +109,8 @@ bool kantoMapValid(const MapPosition& map, uint16_t battleProgress) {
          map.bankedSteps <= bankCapFor(map.highestUnlockedArea);
 }
 
+uint16_t kantoGymBankCap(uint8_t areaId) { return areaId < AREA_COUNT ? bankCapFor(areaId) : 0; }
+
 MapStepResult advanceMapSteps(MapPosition& map, uint16_t minutes, uint16_t battleProgress) {
   MapStepResult result;
   result.currentArea = map.area;
@@ -171,9 +179,9 @@ bool rollAreaWildEncounter(uint8_t areaId, const PokedexBits& caughtSpecies, uin
     return true;
   }
 
-  const auto legendary = legendaryFor(areaId);
+  const auto legendary = legendaryFor(areaId, battleProgress);
   uint32_t roll = 0;
-  if (legendary != 0) {
+  if (legendary != 0 && !isSpeciesMarked(caughtSpecies, legendary)) {
     if (!drawBelow(random, MAP_LEGENDARY_ODDS, roll)) return false;
     if (roll == 0) {
       speciesId = legendary;

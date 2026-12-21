@@ -1,4 +1,4 @@
-# Hand-authored iconic Pokemon Red/Blue route trainers (42 trainers across 14 main-path routes).
+# Hand-authored iconic Pokemon Red/Blue route trainers (44 trainers across 14 main-path routes).
 id,area_id,trainer_class,team
 0,1,YOUNGSTER,19:3
 1,1,LASS,16:3;19:4
@@ -42,3 +42,5 @@ id,area_id,trainer_class,team
 39,24,BLACK BELT,67:43;106:43;107:43
 40,24,JUGGLER,97:44;101:44;122:45
 41,24,COOLTRAINER,130:46;59:46;142:47
+42,13,ROCKET GRUNT,41:25;41:25;42:25
+43,13,ROCKET GRUNT,109:26;96:26

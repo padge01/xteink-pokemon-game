@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "PokemonGame.h"
+#include "PokemonTms.h"
 #include "PokemonTrainers.h"
 namespace {
 using namespace pokemon;
@@ -37,30 +38,35 @@ TEST(PokemonGame, FourStartersAndGenderRolls) {
     EXPECT_STREQ(other.party.members[0].nickname, "");
   }
 }
-TEST(PokemonGame, BankIsAppliedExactlyOnceAndOddMinutesCarryForAllSix) {
+TEST(PokemonGame, NoPreStarterBankingAndThreeXpPerTwoMinForAllSix) {
   PokemonState s;
   applyCreditedMinutes(s, 11, {});
-  ASSERT_TRUE(startNewGame(s, 1, low));
-  EXPECT_EQ(s.readingMinutes, 11u);
   EXPECT_EQ(s.bankedMinutes, 0u);
+  ASSERT_TRUE(startNewGame(s, 1, low));
+  EXPECT_EQ(s.readingMinutes, 0u);
+  EXPECT_EQ(s.bankedMinutes, 0u);
+  EXPECT_EQ(s.map.steps, 0);
+  EXPECT_EQ(s.party.members[0].totalXp, xpRequired(5));
+  applyCreditedMinutes(s, 11, low);
+  EXPECT_EQ(s.readingMinutes, 11u);
   EXPECT_EQ(s.map.steps, 11);
-  EXPECT_EQ(s.party.members[0].totalXp, xpRequired(5) + 5);
+  EXPECT_EQ(s.party.members[0].totalXp, xpRequired(5) + 16);  // 11 * 3 / 2 = 16
   s.party.members.fill(s.party.members[0]);
   s.party.count = 6;
   applyCreditedMinutes(s, 1, high);
-  for (const auto& p : s.party.members) EXPECT_EQ(p.totalXp, xpRequired(5) + 6);
+  for (const auto& p : s.party.members) EXPECT_EQ(p.totalXp, xpRequired(5) + 18);  // 12 * 3 / 2 = 18
 }
 
-TEST(PokemonGame, FiftyHoursAndBatchIndependentRolls) {
+TEST(PokemonGame, TwentyFiveHoursAndBatchIndependentRolls) {
   PokemonState a;
   startNewGame(a, 4, low);
   a.battleProgress = 8;
   auto b = a;
-  applyCreditedMinutes(a, 3000, high);
-  for (int i = 0; i < 3000; ++i) applyCreditedMinutes(b, 1, high);
+  applyCreditedMinutes(a, 1500, high);
+  for (int i = 0; i < 1500; ++i) applyCreditedMinutes(b, 1, high);
   EXPECT_EQ(a.map.area, MAP_INDIGO_PLATEAU);
   EXPECT_EQ(a.map.area, b.map.area);
-  EXPECT_EQ(a.party.members[0].totalXp, xpRequired(5) + 1500);
+  EXPECT_EQ(a.party.members[0].totalXp, xpRequired(5) + 2250);
   EXPECT_EQ(a.party.members[0].totalXp, b.party.members[0].totalXp);
   EXPECT_EQ(a.bag.counts, b.bag.counts);
   for (int i = 0; i < WILD_CAPACITY; ++i) {
@@ -77,14 +83,14 @@ TEST(PokemonGame, CrossingTownHealsUnlessPaused) {
     p.hp = 1;
     p.moves[0].currentPp = 0;
     if (paused) s.savedBattle.kind = BattleKind::Wild;
-    applyCreditedMinutes(s, 100, low);
+    applyCreditedMinutes(s, 55, low);
     EXPECT_EQ(s.map.area, 3);
     EXPECT_EQ(p.status, paused ? Ailment::Poison : Ailment::None);
     EXPECT_EQ(p.moves[0].currentPp, paused ? 0 : moveData(p.moves[0].moveId)->pp);
     EXPECT_EQ(p.hp == recordMaxHp(p), !paused);
   }
 }
-TEST(PokemonGame, RouteGuaranteesAndHourlyStonePreference) {
+TEST(PokemonGame, RouteGuaranteesAndHalfHourStonePreference) {
   PokemonState s;
   startNewGame(s, 25, low);
   applyCreditedMinutes(s, 1, high);
@@ -98,16 +104,16 @@ TEST(PokemonGame, RouteGuaranteesAndHourlyStonePreference) {
   EXPECT_EQ(s.trainerCount, 1);
   EXPECT_EQ(s.trainers[0].trainerId, 0);
   EXPECT_EQ(s.trainers[0].trainerClass, TrainerClass::Youngster);
-  // 30-min supply roll with high rng yields no ball/medicine; 60-min mark adds Trainer #1 and checks stone.
+  // 60-min mark adds Trainer #1.
   applyCreditedMinutes(s, 30, high);
   EXPECT_EQ(s.trainerCount, 2);
   EXPECT_EQ(s.trainers[1].trainerId, 1);
   EXPECT_EQ(s.trainers[1].trainerClass, TrainerClass::Lass);
-  // At 120 min (60 more min with low rng): Thunder Stone pity/preference + 2 supply checks (90m & 120m).
+  // 60 more min with low rng: 3 supply checks (80m, 100m, 120m) + 2 stone checks (90m, 120m) -> Thunder Stones.
   applyCreditedMinutes(s, 60, low);
-  EXPECT_EQ(s.bag.counts[3], 1);
-  EXPECT_EQ(s.bag[BagItem::PokeBall], 12);
-  EXPECT_EQ(s.bag[BagItem::Potion], 4);
+  EXPECT_EQ(s.bag.counts[3], 2);
+  EXPECT_EQ(s.bag[BagItem::PokeBall], 13);
+  EXPECT_EQ(s.bag[BagItem::Potion], 5);
   EXPECT_EQ(s.trainerCount, 2);
   EXPECT_EQ(s.map.steps, 1);
 }
@@ -123,7 +129,7 @@ SupplyTally trailTally(uint8_t wins) {
     EXPECT_TRUE(startNewGame(s, 25, low));
     s.battleProgress = wins;
     s.bag = {};
-    s.readingMinutes = 29;
+    s.readingMinutes = 19;
     RandomSource rng{&roll, [](void* context, uint32_t n) -> uint32_t {
                        return n == 100 ? *static_cast<uint32_t*>(context) : n == 10 ? 9 : 0;
                      }};
@@ -163,27 +169,28 @@ TEST(PokemonGame, TrailSuppliesFollowBadges) {
     EXPECT_EQ(got.fullHeal, want.fullHeal) << wins;
   }
 }
-TEST(PokemonGame, TrailSuppliesKeepHalfHourCadenceHourlyStonePityAndCap) {
+TEST(PokemonGame, TrailSuppliesKeepTwentyMinCadenceHalfHourStonePityAndCap) {
   PokemonState s;
   ASSERT_TRUE(startNewGame(s, 25, low));
   s.battleProgress = 8;
   s.bag = {};
   s.bag[BagItem::UltraBall] = s.bag[BagItem::FullRestore] = 98;
-  applyCreditedMinutes(s, 29, low);
+  applyCreditedMinutes(s, 19, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 98);
   applyCreditedMinutes(s, 1, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
   EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
-  applyCreditedMinutes(s, 30, low);
+  applyCreditedMinutes(s, 20, low);
   EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
   EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
-  // Nine dry hours (18 half-hour checks) guarantee the tenth hourly stone without touching balls or medicine.
+  // Four dry 30-min checks (2 hours) guarantee a stone on the 5th check (2.5 hours total).
   s.bag = {};
+  s.readingMinutes = 0;
   s.stoneMisses = 0;
-  applyCreditedMinutes(s, 9 * 60, high);
-  EXPECT_EQ(s.stoneMisses, 9);
+  applyCreditedMinutes(s, 4 * 30, high);
+  EXPECT_EQ(s.stoneMisses, 4);
   EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
-  applyCreditedMinutes(s, 60, high);
+  applyCreditedMinutes(s, 30, high);
   EXPECT_EQ(s.stoneMisses, 0);
   EXPECT_EQ(s.bag.counts[6], 1);
 }
@@ -219,7 +226,7 @@ TEST(PokemonGame, CaveMewtwoAndFinalMew) {
   EXPECT_EQ(s.wild[1].level, 70);
 }
 TEST(PokemonGame, FixedTrainersSkipRevisitAndPostGameRematches) {
-  EXPECT_EQ(kantoTrainerCount(), 42);
+  EXPECT_EQ(kantoTrainerCount(), 44);
   PokemonState s;
   startNewGame(s, 1, low);
   ASSERT_TRUE(applyCreditedMinutes(s, 1, low));  // Route 1
@@ -403,7 +410,7 @@ TEST(PokemonGame, StoneSwapFlyAndForfeit) {
   EXPECT_EQ(s.box.members[0].speciesId, 26);
   EXPECT_TRUE(flyToArea(s, 0));
   EXPECT_TRUE(s.map.camping);
-  EXPECT_TRUE(flyToArea(s, 3));
+  EXPECT_TRUE(flyToArea(s, s.map.highestUnlockedArea));
   EXPECT_FALSE(s.map.camping);
 }
 TEST(PokemonGame, EvolutionSafetyGrantsDamagingMoveWithoutOverwriting) {
@@ -446,14 +453,14 @@ TEST(PokemonGame, EvolutionSafetyGrantsDamagingMoveWithoutOverwriting) {
   ASSERT_NE(pending, 0);
   EXPECT_GT(moveData(pending)->power, 0);
 }
-TEST(PokemonGame, HugeBankedMinutesAreBounded) {
+TEST(PokemonGame, PreStarterMinutesAreIgnored) {
   PokemonState s;
   EXPECT_TRUE(applyCreditedMinutes(s, UINT32_MAX, {}));
-  EXPECT_EQ(s.bankedMinutes, MAX_BANKED_MINUTES);
-  s.bankedMinutes = UINT32_MAX;
+  EXPECT_EQ(s.bankedMinutes, 0U);
+  s.bankedMinutes = 500;
   ASSERT_TRUE(startNewGame(s, 4, low));
   EXPECT_EQ(s.bankedMinutes, 0U);
-  EXPECT_EQ(s.readingMinutes, MAX_BANKED_MINUTES);
+  EXPECT_EQ(s.readingMinutes, 0U);
 }
 TEST(PokemonGame, QueueEvictionProtectsLegendariesAndDuplicatesEvictFirst) {
   // 1. Caught legendary is NOT evicted by an incoming non-legendary.
@@ -581,5 +588,203 @@ TEST(PokemonGame, PartyNeedsRestAndRestInTown) {
   s.map.area = s.map.highestUnlockedArea = 1;  // Route 1
   EXPECT_FALSE(restInTown(s));
   EXPECT_EQ(p.hp, 1);
+}
+
+TEST(PokemonGame, TownStarterGiftsBeforeGymAndAfterSurge) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+
+  // Cerulean City offers Bulbasaur Lv10 BEFORE beating Misty (battleProgress == 1).
+  s.battleProgress = 1;
+  s.map.area = s.map.highestUnlockedArea = 8;
+  auto info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 1);
+  EXPECT_EQ(info.level, 10);
+  auto claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 1);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_TRUE(claimed.joinedParty);
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 1));
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);  // Charmander waits for Badge 2 (Route 24 after Misty).
+
+  // After beating Misty (fallback if storage was full on victory), Cerulean offers Charmander Lv10.
+  s.battleProgress = 2;
+  info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 4);
+  EXPECT_EQ(info.level, 10);
+  claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 4);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Vermilion City does NOT offer Squirtle before beating Lt. Surge.
+  s.battleProgress = 2;
+  s.map.area = s.map.highestUnlockedArea = 10;
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+  // Once Lt. Surge is beaten (fallback if storage was full on victory), Officer Jenny offers Squirtle Lv10.
+  s.battleProgress = 3;
+  info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 7);
+  EXPECT_EQ(info.level, 10);
+  claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 7);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Celadon City does NOT offer a made-up starter gift.
+  s.map.area = s.map.highestUnlockedArea = 15;
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Picking Bulbasaur from Oak skips the Cerulean Bulbasaur gift.
+  PokemonState bulba;
+  ASSERT_TRUE(startNewGame(bulba, 1, low));
+  bulba.map.area = bulba.map.highestUnlockedArea = 8;
+  EXPECT_EQ(availableTownGift(bulba).speciesId, 0);
+}
+
+TEST(PokemonGame, RouteTrainersPaceByProgressAndIncludeTowerRockets) {
+  // Victory Road (225 min, 4 trainers) queues trainers evenly at 45, 90, 135, 180 min.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 8;
+    s.map.area = s.map.highestUnlockedArea = 24;  // Victory Road
+    applyCreditedMinutes(s, 40, low);
+    EXPECT_EQ(s.trainerCount, 0);  // Not yet at 45 min milestone
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 38);
+    s.defeatedTrainers |= (uint64_t{1} << 38);
+    dismissRoadTrainer(s, 0);
+    applyCreditedMinutes(s, 30, low);
+    EXPECT_EQ(s.trainerCount, 0);  // 80 min < 90 min
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 39);
+  }
+  // Pokemon Tower (90 min, 5 trainers: 3 Channelers + 2 Rocket Grunts) paces at 15, 30, 45, 60, 75 min.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 3;
+    s.map.area = s.map.highestUnlockedArea = 13;  // Pokemon Tower
+    // Mark the 3 Channelers (20..22) defeated and advance to 60m -> Rocket Grunt #42 appears.
+    s.defeatedTrainers |= (uint64_t{1} << 20) | (uint64_t{1} << 21) | (uint64_t{1} << 22);
+    applyCreditedMinutes(s, 50, low);
+    EXPECT_EQ(s.trainerCount, 0);
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 42);
+    EXPECT_EQ(s.trainers[0].trainerClass, TrainerClass::RocketGrunt);
+    applyCreditedMinutes(s, 20, low);
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[1].trainerId, 43);
+    EXPECT_EQ(s.trainers[1].trainerClass, TrainerClass::RocketGrunt);
+  }
+}
+
+TEST(PokemonGame, RenameRelearnMoveAndReusableTmCase) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+  ASSERT_TRUE(renamePokemon(s, 0, "Sparky"));
+  EXPECT_STREQ(s.party.members[0].nickname, "Sparky");
+  ASSERT_TRUE(renamePokemon(s, 0, ""));
+  EXPECT_STREQ(s.party.members[0].nickname, "");
+
+  // Box capacity is 240 (12 Gen 1 boxes of 20).
+  EXPECT_EQ(BOX_SIZE, 240);
+  ASSERT_TRUE(createRecord(s.box.members[0], 6, 36, low));  // Charizard
+  s.box.count = 1;
+  ASSERT_TRUE(renameBoxPokemon(s, 0, "Blaze"));
+  EXPECT_STREQ(s.box.members[0].nickname, "Blaze");
+
+  // Relearn a skipped move from learnset.
+  auto& p = s.party.members[0];
+  p.level = 20;
+  p.totalXp = xpRequired(20);
+  uint8_t list[16]{};
+  const uint8_t n = relearnableMoves(p, list, 16);
+  ASSERT_GT(n, 0);
+  const uint8_t targetMove = list[0];
+  ASSERT_TRUE(relearnMove(s, 0, targetMove, 0));
+  bool found = false;
+  for (const auto& m : p.moves) {
+    if (m.moveId == targetMove) found = true;
+  }
+  EXPECT_TRUE(found);
+  EXPECT_FALSE(relearnMove(s, 0, targetMove, 0));  // Already known
+
+  // Reusable TM Case: 55 Yellow TMs/HMs unlocked by badges.
+  EXPECT_EQ(tmCount(), 55);
+  EXPECT_EQ(unlockedTmCount(0), 0);
+  EXPECT_EQ(unlockedTmCount(8), 55);
+  // TM24 Thunderbolt is index 23, unlocked at Badge 3.
+  ASSERT_STREQ(tmData(23)->code, "TM24");
+  EXPECT_EQ(tmData(23)->moveId, 85);
+  EXPECT_TRUE(canSpeciesLearnTm(25, 23));  // Pikachu learns Thunderbolt
+  EXPECT_FALSE(canSpeciesLearnTm(1, 23));  // Bulbasaur cannot learn Thunderbolt
+  EXPECT_FALSE(teachTm(s, 0, 23, 0));      // Locked at 0 badges
+  s.battleProgress = 3;
+  ASSERT_TRUE(teachTm(s, 0, 23, 0));  // Teaches cleanly once Badge 3 earned
+  // Reusable: another Pikachu can also learn TM24!
+  ASSERT_TRUE(createRecord(s.party.members[1], 25, 10, low));
+  s.party.count = 2;
+  ASSERT_TRUE(teachTm(s, 1, 23, 0));
+  // Yellow Charizard learns HM02 FLY (index 51, Badge 4).
+  ASSERT_STREQ(tmData(51)->code, "HM02");
+  EXPECT_TRUE(canSpeciesLearnTm(6, 51));
+}
+
+TEST(PokemonGame, TrainerBacklogDrainsLegendariesDedupeAndNoDuplicatePendingMoves) {
+  // I2: A long reading session on a multi-trainer route drains all passed undefeated trainers as queue slots open.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 8;
+    s.map.area = s.map.highestUnlockedArea = MAP_VICTORY_ROAD;  // 4 trainers at 45, 90, 135, 180
+    applyCreditedMinutes(s, 190, low);                          // Passes all 4 milestones; queue fills to 2
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[0].trainerId, 38);
+    EXPECT_EQ(s.trainers[1].trainerId, 39);
+    s.defeatedTrainers |= (uint64_t{1} << 38) | (uint64_t{1} << 39);
+    dismissRoadTrainer(s, 0);
+    dismissRoadTrainer(s, 0);
+    applyCreditedMinutes(s, 1, low);  // Next minute drains milestones 3 & 4 (#40, #41)
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[0].trainerId, 40);
+    EXPECT_EQ(s.trainers[1].trainerId, 41);
+  }
+  // I4: A legendary species is never queued twice in s.wild.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    applyCreditedMinutes(s, 30, low);  // 3 checks, all roll Mewtwo on low rng -> only 1 Mewtwo queued!
+    int mewtwoCount = 0;
+    for (uint8_t i = 0; i < s.wildCount; ++i) {
+      if (s.wild[i].speciesId == 150) ++mewtwoCount;
+    }
+    EXPECT_EQ(mewtwoCount, 1);
+  }
+  // I5: Relearning or teaching a TM that matches a pending move clears its pending bit so resolveMove never duplicates.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    auto& p = s.party.members[0];
+    grantXp(p, xpRequired(27) - p.totalXp);
+    const uint8_t pending = waitingMove(p);
+    ASSERT_NE(pending, 0);
+    ASSERT_TRUE(relearnMove(s, 0, pending, 0));
+    EXPECT_NE(waitingMove(p), pending);  // Pending bit cleared immediately!
+    // Ensure no move appears twice in p.moves.
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+      for (size_t j = i + 1; j < BATTLE_MOVE_SLOTS; ++j) {
+        if (p.moves[i].moveId) {
+          EXPECT_NE(p.moves[i].moveId, p.moves[j].moveId);
+        }
+      }
+    }
+  }
 }
 }  // namespace

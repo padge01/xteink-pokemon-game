@@ -1,5 +1,6 @@
 #pragma once
 
+#include <new>
 #include <type_traits>
 
 #include "PokemonBattle.h"
@@ -7,7 +8,7 @@
 
 namespace pokemon {
 constexpr uint8_t PARTY_SIZE = 6;
-constexpr uint8_t BOX_SIZE = KANTO_SPECIES_COUNT;
+constexpr uint8_t BOX_SIZE = 240;
 constexpr uint8_t WILD_CAPACITY = 4;
 constexpr uint8_t TRAINER_CAPACITY = 2;
 
@@ -16,6 +17,7 @@ enum class BagItem : uint8_t {
   PokeBall = 7,
   GreatBall = 8,
   UltraBall = 9,
+  MasterBall = 10,
   Potion = 11,
   SuperPotion = 12,
   HyperPotion = 13,
@@ -79,6 +81,7 @@ enum class TrainerClass : uint8_t {
   Juggler
 };
 constexpr TrainerClass LAST_TRAINER_CLASS = TrainerClass::Juggler;
+constexpr uint8_t SILPH_CO_TRAINER_ID = 63;
 constexpr uint8_t REMATCH_TRAINER_ID = 0xFF;
 struct RoadTrainer {
   uint32_t seed = 0;
@@ -99,6 +102,9 @@ struct SavedBattle {
   uint8_t trainerId = REMATCH_TRAINER_ID;
 };
 
+// Clear in place without materializing a ~220-byte SavedBattle temporary on the C3 stack.
+inline void clearSavedBattle(SavedBattle& battle) { ::new (static_cast<void*>(&battle)) SavedBattle{}; }
+
 // Caller-owned runtime model. Serialize fields explicitly, never dump struct padding.
 struct PokemonState {
   PokemonParty party{};
@@ -118,5 +124,5 @@ struct PokemonState {
   uint8_t wildMisses = 0, trainerMisses = 0, stoneMisses = 0;
 };
 static_assert(std::is_trivially_copyable_v<PokemonState> && std::is_aggregate_v<PokemonState>);
-static_assert(sizeof(PokemonState) < 10240);
+static_assert(sizeof(PokemonState) < 16384);
 }  // namespace pokemon

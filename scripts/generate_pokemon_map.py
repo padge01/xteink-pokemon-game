@@ -14,7 +14,7 @@ HEADERS = (
 )
 INDIGO_PLATEAU = 25
 CERULEAN_CAVE = 26
-MAIN_PATH_MINUTES = 3000
+MAIN_PATH_MINUTES = 1500
 GYM_TOWN_COUNT = 8
 LEAGUE_GYM_INDEX = 9  # Indigo Plateau
 SPECIES_COUNT = 151
@@ -409,7 +409,7 @@ def load_map(path: Path) -> list[Area]:
     if len(areas) != CERULEAN_CAVE + 1 or areas[CERULEAN_CAVE].is_town:
         raise DataError("the map must end with Cerulean Cave at area 26")
     if sum(area.steps_to_next for area in areas[:INDIGO_PLATEAU]) != MAIN_PATH_MINUTES:
-        raise DataError("main path must take 3,000 minutes")
+        raise DataError("main path must take 1,500 minutes")
     if not areas[0].is_town or areas[0].gym_index != 0:
         raise DataError("the first area must be a town without a gym")
     if areas[INDIGO_PLATEAU].gym_index != LEAGUE_GYM_INDEX:

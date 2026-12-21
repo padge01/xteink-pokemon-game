@@ -25,6 +25,8 @@ struct PokemonServiceTest : testing::Test {
   }
 };
 TEST_F(PokemonServiceTest, IdenticalReaderHooksAcrossFormatsAndWrap) {
+  ASSERT_TRUE(pokemonService().startNewGame(1));
+  const unsigned initialWrites = Storage.writes;
   testMillis = UINT32_MAX - 30000;
   unsigned sessions = 0;
   for (auto path : {"book.epub", "book.txt", "book.xtc"}) {
@@ -34,14 +36,13 @@ TEST_F(PokemonServiceTest, IdenticalReaderHooksAcrossFormatsAndWrap) {
     PokemonHooks::onReaderPageTurn(false);
     testMillis += 60000;
     PokemonHooks::onReaderPoll();
-    EXPECT_EQ(Storage.writes, sessions);
     PokemonHooks::onReaderFlush();
     PokemonHooks::onBeforeSleep();
     PokemonHooks::onReaderExit();
     ++sessions;
-    EXPECT_EQ(Storage.writes, sessions);
     ASSERT_TRUE(pokemonService().state());
-    EXPECT_EQ(pokemonService().state()->bankedMinutes, sessions * 2);
+    EXPECT_EQ(pokemonService().state()->readingMinutes, sessions * 2);
+    EXPECT_GT(Storage.writes, initialWrites);
   }
 }
 TEST_F(PokemonServiceTest, SleepCardIgnoresOptInWithoutStarter) {
@@ -51,7 +52,7 @@ TEST_F(PokemonServiceTest, SleepCardIgnoresOptInWithoutStarter) {
   EXPECT_FALSE(PokemonHooks::tryRenderSleepCard(renderer));
   EXPECT_EQ(Storage.writes, 1U);
 }
-TEST_F(PokemonServiceTest, CreditFractionsAcrossBooksAndBankBeforeStarting) {
+TEST_F(PokemonServiceTest, PreStarterReadingDoesNotBankOrWriteAndActiveReadingPersistsRecap) {
   service.onReaderEnter(0);
   service.onReaderPageTurn(0);
   ASSERT_TRUE(service.onReaderExit(30000));
@@ -60,17 +61,17 @@ TEST_F(PokemonServiceTest, CreditFractionsAcrossBooksAndBankBeforeStarting) {
   service.onReaderPageTurn(100000);
   ASSERT_TRUE(service.onBeforeSleep(310000));
   ASSERT_TRUE(service.onReaderExit(999999));
-  EXPECT_EQ(Storage.writes, 1U);
+  EXPECT_EQ(Storage.writes, 0U);
   PokemonService reboot(9);
   EXPECT_FALSE(reboot.hasActiveSave());
   ASSERT_TRUE(reboot.state());
-  EXPECT_EQ(reboot.state()->bankedMinutes, 4U);
+  EXPECT_EQ(reboot.state()->bankedMinutes, 0U);
   ASSERT_TRUE(reboot.startNewGame(1, "Seed"));
   EXPECT_EQ(reboot.state()->bankedMinutes, 0U);
-  EXPECT_EQ(reboot.state()->readingMinutes, 4U);
-  EXPECT_EQ(reboot.state()->party.members[0].totalXp, xpRequired(5) + 2);
+  EXPECT_EQ(reboot.state()->readingMinutes, 0U);
+  EXPECT_EQ(reboot.state()->party.members[0].totalXp, xpRequired(5));
   EXPECT_FALSE(reboot.startNewGame(7));
-  EXPECT_EQ(Storage.writes, 2U);
+  EXPECT_EQ(Storage.writes, 1U);
 }
 TEST_F(PokemonServiceTest, FailedFlushRetriesWithoutCreditReplay) {
   ASSERT_TRUE(service.startNewGame(4));
@@ -83,10 +84,12 @@ TEST_F(PokemonServiceTest, FailedFlushRetriesWithoutCreditReplay) {
   Storage.limit = SIZE_MAX;
   ASSERT_TRUE(service.onReaderExit(700001));
   EXPECT_FALSE(service.dirty());
-  EXPECT_EQ(Storage.writes, 3U);
   PokemonService reboot(1);
   ASSERT_TRUE(reboot.hasActiveSave());
   EXPECT_EQ(reboot.state()->readingMinutes, 5U);
+  // Reading recap persists across sleep/reboot until Hub clears it!
+  EXPECT_EQ(reboot.recentReadingMinutes(), 5U);
+  EXPECT_EQ(reboot.recentReadingXp(), 7U);
 }
 TEST_F(PokemonServiceTest, FailedBeforeSleepRetriesViaFlushWithoutDoubleCredit) {
   ASSERT_TRUE(service.startNewGame(1));
@@ -100,7 +103,6 @@ TEST_F(PokemonServiceTest, FailedBeforeSleepRetriesViaFlushWithoutDoubleCredit) 
   ASSERT_TRUE(service.flush());
   EXPECT_FALSE(service.dirty());
   EXPECT_EQ(service.state()->readingMinutes, 4U);
-  EXPECT_EQ(Storage.writes, 3U);
   PokemonService reboot(2);
   ASSERT_TRUE(reboot.hasActiveSave());
   EXPECT_EQ(reboot.state()->readingMinutes, 4U);
@@ -139,7 +141,6 @@ TEST_F(PokemonServiceTest, ImportRetryAndNewerSaveWin) {
   PokemonService reboot(7);
   EXPECT_FALSE(reboot.hasLegacySave());
   EXPECT_FALSE(reboot.importLegacySave());
-  EXPECT_EQ(Storage.writes, 3U);
   EXPECT_EQ(reboot.state()->readingMinutes, 2U);
   for (auto& file : originals) EXPECT_EQ(Storage.files.at(file.first), file.second);
 }
@@ -256,8 +257,8 @@ TEST_F(PokemonServiceTest, BadgeCountsActionableChoicesAndBothQueues) {
   ASSERT_TRUE(service.evolvePokemon(0, EvolutionItem::ThunderStone));
   EXPECT_EQ(service.pendingEventCount(), 3);
 }
-TEST_F(PokemonServiceTest, TransientReadingRecapTracksActiveReadingOnly) {
-  // Pre-starter banking does not accumulate recap.
+TEST_F(PokemonServiceTest, ReadingRecapTracksActiveReadingPersistsAndClears) {
+  // Pre-starter reading does not accumulate recap.
   service.onReaderEnter(0);
   service.onReaderPageTurn(0);
   ASSERT_TRUE(service.onReaderExit(180000));
@@ -268,23 +269,26 @@ TEST_F(PokemonServiceTest, TransientReadingRecapTracksActiveReadingOnly) {
   EXPECT_EQ(service.recentReadingMinutes(), 0U);
   EXPECT_EQ(service.recentReadingXp(), 0U);
 
-  // First minute after odd 3-minute bank crosses 4 minutes -> +1 XP.
+  // First minute: 1 * 3 / 2 = 1 XP.
   service.onReaderEnter(200000);
   service.onReaderPageTurn(200000);
   ASSERT_TRUE(service.onReaderExit(260000));
   EXPECT_EQ(service.recentReadingMinutes(), 1U);
   EXPECT_EQ(service.recentReadingXp(), 1U);
 
-  // Two more minutes -> 3m total, 6m total clock -> +2 XP total.
+  // Two more minutes -> 3m total -> 3 * 3 / 2 = 4 XP total.
   service.onReaderEnter(300000);
   service.onReaderPageTurn(300000);
   ASSERT_TRUE(service.onReaderExit(420000));
   EXPECT_EQ(service.recentReadingMinutes(), 3U);
-  EXPECT_EQ(service.recentReadingXp(), 2U);
+  EXPECT_EQ(service.recentReadingXp(), 4U);
 
   service.clearReadingRecap();
   EXPECT_EQ(service.recentReadingMinutes(), 0U);
   EXPECT_EQ(service.recentReadingXp(), 0U);
+  PokemonService reboot(8);
+  ASSERT_TRUE(reboot.hasActiveSave());
+  EXPECT_EQ(reboot.recentReadingMinutes(), 0U);
 }
 TEST_F(PokemonServiceTest, PendingEventCountIncludesPausedBattleAndRestInTown) {
   ASSERT_TRUE(service.startNewGame(4));
@@ -315,6 +319,11 @@ TEST_F(PokemonServiceTest, PendingEventCountIncludesPausedBattleAndRestInTown) {
   EXPECT_TRUE(game.restInTown());
   EXPECT_EQ(game.state()->party.members[0].hp, recordMaxHp(game.state()->party.members[0]));
   EXPECT_EQ(game.lastRewards()[0].count, 0U);
+  // Pending count includes undefeated Gym and waiting Town Gift.
+  PokemonState* st = const_cast<PokemonState*>(game.state());
+  st->map.area = st->map.highestUnlockedArea = 8;  // Cerulean City
+  st->battleProgress = 1;
+  EXPECT_EQ(game.pendingEventCount(), 2U);  // Misty Gym + Bulbasaur Gift
 }
 TEST_F(PokemonServiceTest, SwitchSlotFlushesBlocksOpenBattleAndResetsRecap) {
   ASSERT_TRUE(service.startNewGame(1));

@@ -6,6 +6,7 @@ namespace pokemon {
 // minutes into applyCreditedMinutes on each event, including the final endSession.
 class PokemonTracker {
  public:
+  static constexpr uint32_t INITIAL_WINDOW_MS = 120000;
   static constexpr uint32_t ACTIVE_WINDOW_MS = 300000;
   static constexpr uint32_t DEBOUNCE_MS = 1000;
   void beginSession(uint32_t nowMs);

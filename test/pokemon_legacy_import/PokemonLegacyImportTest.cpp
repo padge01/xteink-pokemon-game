@@ -84,12 +84,12 @@ TEST_F(PokemonLegacyImportTest, PartyOrderBoxAndEvolvedStarter) {
   EXPECT_STREQ(state->party.members[0].nickname, "X");
 }
 TEST_F(PokemonLegacyImportTest, CapacityCheckedBeforeConversion) {
-  expand(152);
+  expand(BOX_SIZE + 1);
   EXPECT_EQ(inspectLegacySave(data.data(), data.size(), p), LegacySaveStatus::Ready);
   ASSERT_TRUE(convert());
-  EXPECT_EQ(state->box.count, 151);
+  EXPECT_EQ(state->box.count, BOX_SIZE);
   state->readingMinutes = 777;
-  expand(153);
+  expand(BOX_SIZE + 2);
   EXPECT_EQ(inspectLegacySave(data.data(), data.size(), p), LegacySaveStatus::Incompatible);
   EXPECT_EQ(p.sequence, 1U);
   EXPECT_FALSE(peek());

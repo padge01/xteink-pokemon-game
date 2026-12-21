@@ -2,9 +2,14 @@
 #include "PokemonBattleActivity.h"
 
 #include <I18n.h>
+#include <Memory.h>
+#include <PokemonTms.h>
+#include <PokemonTrainers.h>
 
 #include <algorithm>
 #include <cstring>
+
+#include "activities/util/KeyboardEntryActivity.h"
 
 namespace pokemon {
 namespace {
@@ -100,6 +105,7 @@ int PokemonBattleActivity::count() const {
     case View::BoxFull:
     case View::Resume:
     case View::ConfirmForfeit:
+    case View::Nickname:
       return 2;
     case View::Menu:
       return 4;
@@ -114,11 +120,72 @@ int PokemonBattleActivity::count() const {
       return 0;
   }
 }
+int PokemonBattleActivity::pageStep() const { return view == View::Items ? 9 : 1; }
+
+const char* PokemonBattleActivity::opponentTitle() const {
+  if (kind == BattleKind::League) {
+    if (const auto* g = gymData(gym)) return g->leaderName;
+    return tr(STR_POKEMON_POKEMON_LEAGUE);
+  }
+  if (kind == BattleKind::Road) {
+    if (battle.trainerId == SILPH_CO_TRAINER_ID) return tr(STR_POKEMON_GIOVANNI);
+    if (const auto* fixed = kantoTrainer(battle.trainerId)) return trainerName(fixed->trainerClass);
+    if (hasRoadClass) return trainerName(roadClass);
+    return tr(STR_POKEMON_TRAINER);
+  }
+  return state.map.area == MAP_CERULEAN_CAVE ? tr(STR_POKEMON_POST_GAME) : tr(STR_POKEMON_WILD);
+}
+
+void PokemonBattleActivity::drawFoeBalls(int x, int y) {
+  for (int i = 0; i < battle.foeCount; ++i) {
+    const int bx = x + i * 20;
+    const bool alive = i >= battle.foeSlot;
+    renderer.fillRoundedRect(bx, y, 14, 14, 7, Color::Black);
+    if (alive) {
+      // Filled Pokeball pip: dark top dome, white lower half + center button.
+      renderer.fillRect(bx + 2, y + 7, 10, 5, false);
+      renderer.fillRect(bx + 1, y + 6, 12, 2);
+      renderer.fillRect(bx + 5, y + 5, 4, 4);
+      renderer.fillRect(bx + 6, y + 6, 2, 2, false);
+    } else {
+      // Fainted Pokeball pip: hollow outline ring.
+      renderer.fillRoundedRect(bx + 2, y + 2, 10, 10, 5, Color::White);
+      renderer.fillRect(bx + 5, y + 6, 4, 2);
+    }
+  }
+}
+
+void PokemonBattleActivity::drawHallOfFame() {
+  ui.header(tr(STR_POKEMON_HALL));
+  const int n = std::min<int>(state.party.count, PARTY_SIZE);
+  const int cols = n == 1 ? 1 : 2;
+  const int rows = (n + cols - 1) / cols;
+  const int topBox = ui.dialogue(84, nullptr, true);
+  const int gridTop = 52;
+  const int availH = topBox - 4 - gridTop;
+  const int cellH = availH / rows;
+  const int cellW = (ui.w - 24) / cols;
+  char name[32], line[48];
+  for (int i = 0; i < n; ++i) {
+    const auto& p = state.party.members[i];
+    const int c = i % cols;
+    const int r = i / cols;
+    const int cx = 12 + c * cellW + cellW / 2;
+    const int cy = gridTop + r * cellH + std::max(0, (cellH - 188) / 2);
+    ui.art.front(renderer, p.speciesId, Rect{cx - 84, cy, 168, 168}, 3);
+    displayName(name, sizeof(name), p);
+    snprintf(line, sizeof(line), "%s Lv%u", name, p.level);
+    ui.textTight(cx, cy + 170, line, 2, Align::Center, cellW - 8);
+  }
+  ui.center(topBox + 18, tr(STR_POKEMON_KANTO_CHAMPION), 2);
+  ui.center(topBox + 48, tr(STR_POKEMON_CAVE_UNLOCKED), 2);
+}
+
 void PokemonBattleActivity::onEnter() {
   Activity::onEnter();
   if (kind == BattleKind::None)
     show(View::Resume);
-  else if (kind == BattleKind::League)
+  else if (kind == BattleKind::League || (kind == BattleKind::Road && gym == SILPH_CO_TRAINER_ID))
     begin();
   else if (count() == 0) {
     finish();
@@ -142,7 +209,11 @@ void PokemonBattleActivity::begin() {
       active = service.startWild(wildSlot);
       break;
     case BattleKind::Road:
-      active = service.startRoadTrainer(wildSlot);
+      if (gym != SILPH_CO_TRAINER_ID && wildSlot < state.trainerCount) {
+        roadClass = state.trainers[wildSlot].trainerClass;
+        hasRoadClass = true;
+      }
+      active = gym == SILPH_CO_TRAINER_ID ? service.startSilphCo() : service.startRoadTrainer(wildSlot);
       break;
     case BattleKind::League:
       active = service.startLeague(gym);
@@ -255,6 +326,40 @@ void PokemonBattleActivity::choose() {
         notice = tr(STR_POKEMON_UNAVAILABLE);
       return;
     case View::Result:
+      if (phase == BattlePhase::Caught) {
+        show(View::Nickname);
+        return;
+      }
+      if (gift.speciesId) {
+        show(View::Gift);
+        return;
+      }
+      finish();
+      return;
+    case View::Nickname: {
+      if (selected == 0) {
+        finish();
+        return;
+      }
+      auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_POKEMON_NICKNAME), "", 10);
+      if (!keyboard) {
+        finish();
+        return;
+      }
+      startActivityForResult(std::move(keyboard), [this](const ActivityResult& res) {
+        if (!res.isCancelled) {
+          if (const auto* entry = std::get_if<KeyboardResult>(&res.data)) {
+            RenderLock lock(*this);
+            const bool ok = caughtToParty ? service.renamePokemon(caughtSlot, entry->text.c_str())
+                                          : service.renameBoxPokemon(caughtSlot, entry->text.c_str());
+            if (ok) service.flush();
+          }
+        }
+        finish();
+      });
+      return;
+    }
+    case View::Gift:
       finish();
       return;
     case View::Menu:
@@ -280,7 +385,7 @@ void PokemonBattleActivity::choose() {
       }
       break;
     case View::Items:
-      if (static_cast<BagItem>(items.ids[selected]) <= BagItem::UltraBall) break;
+      if (static_cast<BagItem>(items.ids[selected]) <= BagItem::MasterBall) break;
       item = selected;
       view = View::Target;
       selected = battle.playerSlot;
@@ -323,6 +428,7 @@ void PokemonBattleActivity::act() {
   const auto lv = record.level;
   const auto partySize = state.party.count;
   const auto foeSlot = battle.foeSlot;
+  const auto prevProgress = state.battleProgress;
   BattleStep step;
   const char* action = nullptr;
   if (view == View::Moves) {
@@ -377,15 +483,31 @@ void PokemonBattleActivity::act() {
     upper(name, sizeof(name), speciesData(battle.opponent.speciesId)->name);
     if (free) snprintf(free, sizeof(lines[0]), tr(STR_POKEMON_NEXT_FOE_FORMAT), name);
   }
-  if (phase == BattlePhase::Caught)
-    snprintf(lines[2], sizeof(lines[0]), "%s",
-             state.party.count > partySize ? tr(STR_POKEMON_JOINED) : tr(STR_POKEMON_SENT_PC));
+  if (phase == BattlePhase::Caught) {
+    caughtToParty = state.party.count > partySize;
+    caughtSlot =
+        caughtToParty ? static_cast<uint8_t>(state.party.count - 1) : static_cast<uint8_t>(state.box.count - 1);
+    snprintf(lines[2], sizeof(lines[0]), "%s", caughtToParty ? tr(STR_POKEMON_JOINED) : tr(STR_POKEMON_SENT_PC));
+  }
+  if (phase == BattlePhase::Lost) {
+    memset(lines, 0, sizeof(lines));
+    snprintf(lines[0], sizeof(lines[0]), "%s", tr(STR_POKEMON_BLACKOUT_1));
+    char town[32];
+    shortPlaceName(town, sizeof(town), kantoArea(state.map.area)->name);
+    snprintf(lines[1], sizeof(lines[0]), tr(STR_POKEMON_BLACKOUT_2_FORMAT), town);
+    snprintf(lines[2], sizeof(lines[0]), "%s", tr(STR_POKEMON_BLACKOUT_3));
+  }
   if (phase == BattlePhase::Won) {
+    gift = service.lastGift();
+    const uint8_t newTms =
+        state.battleProgress > prevProgress
+            ? static_cast<uint8_t>(unlockedTmCount(state.battleProgress) - unlockedTmCount(prevProgress))
+            : 0;
     const auto& rewards = service.lastRewards();
     int rewardCount = 0;
     for (const auto& r : rewards)
       if (r.count) ++rewardCount;
-    if (rewardCount > 0) {
+    if (rewardCount > 0 || newTms > 0) {
       lines[0][0] = lines[1][0] = lines[2][0] = 0;
       int out = 0;
       for (const auto& r : rewards) {
@@ -396,6 +518,15 @@ void PokemonBattleActivity::act() {
         else
           upper(itemName, sizeof(itemName), itemData(r.itemId)->name);
         snprintf(lines[out++], sizeof(lines[0]), tr(STR_POKEMON_REWARD_ITEM_FORMAT), r.count, itemName);
+      }
+      if (newTms > 0) {
+        if (out < 3) {
+          snprintf(lines[out], sizeof(lines[0]), tr(STR_POKEMON_NEW_TMS_FORMAT), newTms);
+        } else {
+          // 3 supply rewards (Gyms 7-8): keep XP or level-up on line 4 and place TM notice on line 3.
+          if (lv == record.level && lines[3][0]) snprintf(lines[4], sizeof(lines[0]), "%s", lines[3]);
+          snprintf(lines[3], sizeof(lines[0]), tr(STR_POKEMON_NEW_TMS_FORMAT), newTms);
+        }
       }
     }
   }
@@ -411,11 +542,7 @@ void PokemonBattleActivity::arena(int top) {
   const auto& record = state.party.members[battle.playerSlot];
   const bool legendary = speciesData(enemy.speciesId)->acquisition == Acquisition::Legendary;
   upper(name, sizeof(name), kantoArea(state.map.area)->name);
-  const char* title = kind == BattleKind::League            ? gymData(gym)->leaderName
-                      : kind == BattleKind::Road            ? tr(STR_POKEMON_TRAINER)
-                      : state.map.area == MAP_CERULEAN_CAVE ? tr(STR_POKEMON_POST_GAME)
-                                                            : tr(STR_POKEMON_WILD);
-  snprintf(line, sizeof(line), tr(STR_POKEMON_BATTLE_TITLE_FORMAT), name, title);
+  snprintf(line, sizeof(line), tr(STR_POKEMON_BATTLE_TITLE_FORMAT), name, opponentTitle());
   ui.header(line);
   int x = legendary && ui.w < 500 ? 22 : 28;
   if (legendary) {
@@ -426,8 +553,9 @@ void PokemonBattleActivity::arena(int top) {
   ui.text(x + 8, 99, name, 3, Align::Left, 212);
   level(x + 168, 140, enemy.level);
   ui.text(x + 14, 140, status(enemy.status));
-  ui.hp(x + 14, 180, x + 212, enemy.currentHp, enemy.maxHp);
-  ui.bracket(x, 208, 216, false);
+  ui.hp(x + 14, 174, x + 212, enemy.currentHp, enemy.maxHp);
+  if (battle.foeCount > 1) drawFoeBalls(x + 14, 192);
+  ui.bracket(x, 210, 216, false);
   const int size = legendary ? 168 : enemy.speciesId == 16 ? 132 : 192;
   ui.art.front(renderer, enemy.speciesId,
                Rect{ui.w - (legendary ? 28 : 32) - size, (legendary ? 190 : 176) - size / 2, size, size},
@@ -452,7 +580,7 @@ void PokemonBattleActivity::summary(int x, int top, int width) {
   for (int i = 0; i < 5; ++i) ui.text(x, top + 28 + 34 * i, lines[i], 2, Align::Left, width);
 }
 void PokemonBattleActivity::commands(int top) {
-  char name[40];
+  char name[40]{};
   if (view == View::Menu) {
     int x = ui.w - 200;
     ui.box(Rect{16, top, ui.w - 32, 208});
@@ -461,11 +589,7 @@ void PokemonBattleActivity::commands(int top) {
       summary(46, top, x - 58);
     else {
       const bool wild = kind == BattleKind::Wild;
-      ui.text(46, top + 48,
-              wild  ? tr(STR_POKEMON_WILD_INTRO)
-              : gym ? gymData(gym)->leaderName
-                    : tr(STR_POKEMON_TRAINER),
-              2, Align::Left, x - 58);
+      ui.text(46, top + 48, wild ? tr(STR_POKEMON_WILD_INTRO) : opponentTitle(), 2, Align::Left, x - 58);
       upper(name, sizeof(name), speciesData(battle.opponent.speciesId)->name);
       ui.text(46, top + (wild ? 87 : 135), name, 3, Align::Left, x - 58);
       ui.text(46, top + (wild ? 135 : 87), wild ? tr(STR_POKEMON_APPEARED) : tr(STR_POKEMON_SENT_OUT));
@@ -511,7 +635,26 @@ void PokemonBattleActivity::picker() {
     ui.center(ui.dialogue(96, nullptr, false) + 40, line);
   } else if (view == View::Items) {
     ui.header(tr(STR_POKEMON_ITEM));
-    for (int i = 0; i < items.size; ++i) itemRow(110 + 72 * i, items.ids[i], selected == i);
+    const int start = selected / 9 * 9;
+    for (int i = start; i < std::min(items.size, start + 9); ++i)
+      itemRow(88 + (i - start) * 54, items.ids[i], selected == i);
+    const int top = ui.dialogue(128, nullptr, false);
+    drawBagItemDescription(renderer, ui, top, items.ids[selected]);
+  } else if (view == View::Nickname) {
+    ui.header(tr(STR_POKEMON_CAUGHT));
+    ui.art.front(renderer, foe, Rect{ui.w / 2 - 120, 128, 240, 216}, 3);
+    char name[32], line[48];
+    upper(name, sizeof(name), speciesData(foe)->name);
+    ui.center(366, name, 3);
+    const int top = ui.dialogue(176, nullptr, false);
+    ui.text(48, top + 44, tr(STR_POKEMON_GIVE_NICKNAME_1));
+    snprintf(line, sizeof(line), tr(STR_POKEMON_GIVE_NICKNAME_2_FORMAT), name);
+    ui.text(48, top + 84, line);
+    const int bx = ui.w - 144, by = top - 110;
+    ui.box(Rect{bx, by, 128, 96});
+    ui.cursor(bx + 20, by + 23 + 34 * selected);
+    ui.text(bx + 52, by + 23, tr(STR_POKEMON_NO));
+    ui.text(bx + 52, by + 57, tr(STR_POKEMON_YES));
   } else if (view == View::Queue) {
     const bool wild = kind == BattleKind::Wild;
     ui.header(wild ? tr(STR_POKEMON_WILD) : tr(STR_POKEMON_TRAINER));
@@ -543,9 +686,13 @@ void PokemonBattleActivity::picker() {
       }
     } else {
       const auto& trn = state.trainers[wildSlot];
-      ui.center(240, trainerName(trn.trainerClass), 3);
+      char artPath[48];
+      const bool hasArt = ui.art.drawScaled(
+          renderer, pokemonTrainerArtPath(static_cast<uint8_t>(trn.trainerClass), artPath, sizeof(artPath)),
+          Rect{ui.w / 2 - 120, 118, 240, 224});
+      ui.center(hasArt ? 362 : 240, trainerName(trn.trainerClass), 3);
       snprintf(line, sizeof(line), tr(STR_POKEMON_LEVEL_FORMAT), trn.level);
-      ui.center(290, line);
+      ui.center(hasArt ? 404 : 290, line);
     }
     int y = ui.dialogue(160, nullptr, false) + 44;
     row(72, y, tr(STR_POKEMON_FIGHT), selected == 0);
@@ -572,6 +719,14 @@ void PokemonBattleActivity::picker() {
   }
 }
 void PokemonBattleActivity::result() {
+  if (view == View::Gift) {
+    drawGiftScreen(renderer, ui, gift.speciesId, gift.level, gift.joinedParty);
+    return;
+  }
+  if (phase == BattlePhase::Won && gym == CHAMPION_GYM_INDEX) {
+    drawHallOfFame();
+    return;
+  }
   const char* title = tr(STR_POKEMON_UNAVAILABLE);
   switch (phase) {
     case BattlePhase::Won:
@@ -603,7 +758,7 @@ void PokemonBattleActivity::result() {
     summary(48, ui.dialogue(208, nullptr, true), ui.w - 108);
 }
 void PokemonBattleActivity::paint() {
-  if (view == View::Result)
+  if (view == View::Result || view == View::Gift)
     result();
   else if (view == View::Moves || view == View::Menu) {
     int top = ui.h - 280;
@@ -611,7 +766,7 @@ void PokemonBattleActivity::paint() {
     commands(top);
   } else
     picker();
-  ui.footer(tr(STR_SELECT), view != View::Result);
+  ui.footer(tr(STR_SELECT), view != View::Result && view != View::Gift);
 }
 }  // namespace pokemon
 #endif

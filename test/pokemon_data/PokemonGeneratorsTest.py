@@ -10,7 +10,7 @@ from types import MethodType
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
-TABLES = ("v2_species", "stats", "moves", "learnsets", "items", "gyms", "map")
+TABLES = ("v2_species", "stats", "moves", "learnsets", "items", "gyms", "map", "trainers", "tms")
 
 
 class Environment:

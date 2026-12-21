@@ -352,7 +352,97 @@ def yellow_species():
     return species
 
 
-def generate(source, output, yellow_dir=None):
+GYM_TRAINER_PNGS = (
+    ("gym-01", "brock.png"),
+    ("gym-02", "misty.png"),
+    ("gym-03", "lt.surge.png"),
+    ("gym-04", "erika.png"),
+    ("gym-05", "koga.png"),
+    ("gym-06", "sabrina.png"),
+    ("gym-07", "blaine.png"),
+    ("gym-08", "giovanni.png"),
+    ("gym-09", "lorelei.png"),
+    ("gym-10", "bruno.png"),
+    ("gym-11", "agatha.png"),
+    ("gym-12", "lance.png"),
+    ("gym-13", "rival3.png"),
+)
+
+CLASS_TRAINER_PNGS = (
+    ("class-00", "youngster.png"),
+    ("class-01", "bugcatcher.png"),
+    ("class-02", "hiker.png"),
+    ("class-03", "swimmer.png"),
+    ("class-04", "cooltrainerf.png"),
+    ("class-05", "cooltrainerm.png"),
+    ("class-06", "lass.png"),
+    ("class-07", "rocket.png"),
+    ("class-08", "supernerd.png"),
+    ("class-09", "pokemaniac.png"),
+    ("class-10", "channeler.png"),
+    ("class-11", "gambler.png"),
+    ("class-12", "beauty.png"),
+    ("class-13", "biker.png"),
+    ("class-14", "fisher.png"),
+    ("class-15", "birdkeeper.png"),
+    ("class-16", "blackbelt.png"),
+    ("class-17", "juggler.png"),
+)
+
+BAG_ITEM_PNGS = (
+    ("link-cable", "linking-cord.png"),
+    ("poke-ball", "poke-ball.png"),
+    ("great-ball", "great-ball.png"),
+    ("ultra-ball", "ultra-ball.png"),
+    ("master-ball", "master-ball.png"),
+    ("potion", "potion.png"),
+    ("super-potion", "super-potion.png"),
+    ("hyper-potion", "hyper-potion.png"),
+    ("revive", "revive.png"),
+    ("full-restore", "full-restore.png"),
+    ("full-heal", "full-heal.png"),
+)
+
+
+def trainers(trainers_dir, output):
+    out = output / "trainers"
+    out.mkdir(parents=True, exist_ok=True)
+    for out_name, filename in GYM_TRAINER_PNGS + CLASS_TRAINER_PNGS + (("red", "red.png"),):
+        src = trainers_dir / filename
+        if not src.exists():
+            continue
+        rgba = Image.open(src).convert("RGBA")
+        opaque = Image.new("RGBA", rgba.size, "white")
+        opaque.alpha_composite(rgba)
+        bbox = ImageOps.invert(opaque.convert("L")).getbbox()
+        cropped = opaque.crop(bbox) if bbox else opaque
+        max_dim = 168 if out_name == "red" else 224
+        factor = 3 if out_name == "red" else 4
+        while factor > 1 and max(cropped.size) * factor > max_dim:
+            factor -= 1
+        bayer(cropped, factor).save(out / f"{out_name}.bmp")
+
+
+def bag_items(items_dir, output):
+    out = output / "heroes/items"
+    out.mkdir(parents=True, exist_ok=True)
+    for out_slug, filename in BAG_ITEM_PNGS:
+        src = items_dir / filename
+        if not src.exists():
+            continue
+        img = Image.open(src).convert("RGBA")
+        bbox = img.getbbox()
+        if bbox:
+            img = img.crop(bbox)
+        if max(img.size) > 54:
+            img.thumbnail((54, 54), Image.Resampling.LANCZOS)
+            bayer(img, 1).save(out / f"{out_slug}.bmp")
+        else:
+            factor = max(1, min(3, 60 // max(img.size)))
+            bayer(img, factor).save(out / f"{out_slug}.bmp")
+
+
+def generate(source, output, yellow_dir=None, trainers_dir=None, items_dir=None):
     refs = source / "refs" if (source / "refs").is_dir() else source
     ui = output / "ui"
     for directory in (ui, output / "backs", output / "items"):
@@ -365,6 +455,10 @@ def generate(source, output, yellow_dir=None):
     ball = ball.crop(ball.getbbox())
     bayer(ball, 3, True).save(ui / "pokeball.bmp")
     bayer(ball, 1, True).save(output / "items/poke-ball.bmp")
+    if trainers_dir is not None:
+        trainers(trainers_dir, output)
+    if items_dir is not None:
+        bag_items(items_dir, output)
     for path in (source / "items").glob("*.png"):
         if path.stem.endswith("-stone") and (output / "items" / (path.stem + ".bmp")).exists():
             continue
@@ -414,5 +508,7 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--yellow-dir", type=Path, help="Use all front/ and back/ PNGs from pokeyellow/gfx/pokemon instead of study sprites")
+    parser.add_argument("--trainers-dir", type=Path, help="Optional directory of pokeyellow trainer/player PNGs")
+    parser.add_argument("--items-dir", type=Path, help="Optional directory of PokeAPI item PNGs for Bag icons")
     args = parser.parse_args()
-    generate(args.source, args.output, args.yellow_dir)
+    generate(args.source, args.output, args.yellow_dir, args.trainers_dir, args.items_dir)

@@ -4,7 +4,7 @@
 
 namespace pokemon {
 constexpr size_t SAVE_HEADER_BYTES = 18;
-constexpr size_t MAX_SAVE_BYTES = 10240;
+constexpr size_t MAX_SAVE_BYTES = 16384;
 
 struct SaveHeader {
   uint32_t generation = 0;

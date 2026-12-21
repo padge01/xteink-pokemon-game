@@ -14,11 +14,17 @@ class PokemonBattleActivity final : public PokemonScreen {
     Items,
     Target,
     Switch,
-    Result
+    Result,
+    Nickname,
+    Gift
   } view = View::Queue;
   BattleKind kind;
   uint8_t gym;
   uint8_t wildSlot = 0;
+  TrainerClass roadClass = TrainerClass::Youngster;
+  bool hasRoadClass = false;
+  bool caughtToParty = false;
+  uint8_t caughtSlot = 0;
   const SavedBattle& battle;
   Inventory items;
   BattlePhase phase = BattlePhase::Inactive;
@@ -28,9 +34,14 @@ class PokemonBattleActivity final : public PokemonScreen {
   uint8_t slots[BATTLE_MOVE_SLOTS]{};
   uint8_t lastMove[PARTY_SIZE]{};
   uint16_t foe = 0;
+  BattleGift gift{};
   char lines[5][40]{};
   int count() const override;
+  int pageStep() const override;
   void back() override;
+  const char* opponentTitle() const;
+  void drawFoeBalls(int x, int y);
+  void drawHallOfFame();
   bool boxFull() const { return state.party.count >= PARTY_SIZE && state.box.count >= BOX_SIZE; }
   void begin();
   void command();

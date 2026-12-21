@@ -75,7 +75,8 @@ void PokemonTrainerCardActivity::paint() {
   const int topBoxH = 224;
   ui.box(Rect{16, topBoxY, ui.w - 32, topBoxH}, champion ? tr(STR_POKEMON_HALL_LABEL) : tr(STR_POKEMON_KANTO_LABEL));
   const auto& lead = state.party.members[0];
-  ui.art.front(renderer, lead.speciesId, Rect{24, topBoxY + 28, 168, 168}, 4);
+  if (!ui.art.drawScaled(renderer, pokemonUiArtPath(UiArt::Player), Rect{24, topBoxY + 28, 168, 168}))
+    ui.art.front(renderer, lead.speciesId, Rect{24, topBoxY + 28, 168, 168}, 4);
 
   const int sx = ui.w < 500 ? 196 : 208;
   const int rx = ui.w - 34;
@@ -129,7 +130,9 @@ void PokemonTrainerCardActivity::paint() {
 
   // Footer goal box.
   const int goalTop = ui.dialogue(80, nullptr, false);
-  if (champion) {
+  if (markedCount(state.caught) >= KANTO_SPECIES_COUNT) {
+    ui.center(goalTop + 32, tr(STR_POKEMON_DIPLOMA));
+  } else if (champion) {
     ui.center(goalTop + 32, tr(STR_POKEMON_CAVE_OPEN));
   } else {
     char upperName[40];

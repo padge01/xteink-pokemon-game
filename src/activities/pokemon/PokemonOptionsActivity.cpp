@@ -10,7 +10,20 @@ namespace pokemon {
 void PokemonOptionsActivity::refreshSlots() {
   currentSlot = PokemonStore::activeSlot();
   for (uint8_t i = 0; i < SAVE_SLOT_COUNT; ++i) {
-    if (!PokemonStore::peekSlot(i, summaries[i])) summaries[i] = {};
+    if (i == currentSlot) {
+      SaveSlotSummary s{};
+      if (state.starterSpeciesId && state.party.count) {
+        s.occupied = true;
+        s.leadSpeciesId = state.party.members[0].speciesId;
+        s.leadLevel = state.party.members[0].level;
+        s.badges = state.battleProgress > GYM_TOWN_COUNT ? GYM_TOWN_COUNT : state.battleProgress;
+        s.caught = static_cast<uint16_t>(markedCount(state.caught));
+        s.readingMinutes = state.readingMinutes;
+      }
+      summaries[i] = s;
+    } else if (!PokemonStore::peekSlot(i, summaries[i])) {
+      summaries[i] = {};
+    }
   }
 }
 
@@ -79,17 +92,22 @@ void PokemonOptionsActivity::paint() {
     for (int i = 0; i < SAVE_SLOT_COUNT; ++i) {
       const int y = top + i * 116;
       const auto& s = summaries[i];
+      if (selected == i) ui.cursor(22, y + 20);
+      if (s.occupied) {
+        ui.art.drawScaled(renderer, pokemonSpeciesArtPath(s.leadSpeciesId, false, line, sizeof(line)),
+                          Rect{44, y + 4, 80, 60}, 2);
+      }
       snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_LABEL_FORMAT), i + 1);
-      row(68, y, line, selected == i, 128);
-      if (i == currentSlot) renderer.fillRect(68, y + 22, 96, 3);
+      ui.text(136, y + 4, line, 2, Align::Left, 128);
+      if (i == currentSlot) renderer.fillRect(136, y + 26, 96, 3);
       if (s.occupied) {
         char species[24];
         upper(species, sizeof(species), speciesData(s.leadSpeciesId)->name);
-        ui.text(68, y + 36, species, 2, Align::Left, ui.w - 248);
+        ui.text(136, y + 40, species, 2, Align::Left, ui.w - 310);
         snprintf(line, sizeof(line), tr(STR_POKEMON_SLOT_META_FORMAT), s.leadLevel, s.badges);
-        ui.text(ui.w - 36, y + 36, line, 2, Align::Right, 176);
+        ui.text(ui.w - 28, y + 40, line, 2, Align::Right, 168);
       } else {
-        ui.text(68, y + 36, tr(STR_POKEMON_SLOT_EMPTY_LABEL), 2, Align::Left, 160);
+        ui.text(136, y + 40, tr(STR_POKEMON_SLOT_EMPTY_LABEL), 2, Align::Left, 160);
       }
     }
     const int dlg = ui.dialogue(112, nullptr, false);

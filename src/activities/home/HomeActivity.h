@@ -17,6 +17,9 @@
 #include "components/CoverGridHomeUi.h"
 #include "components/OptionPopup.h"
 #include "util/ButtonNavigator.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonHooks.h"
+#endif
 
 struct RecentBook;
 struct Rect;
@@ -116,6 +119,7 @@ class HomeActivity final : public Activity {
   static void onFileTransferOpen();
   static void onPluginsOpen();
 #if defined(CROSSINK_ENABLE_POKEMON)
+  PokemonHooks::HomeSnapshot pokemonHome_{};
   void onPokemonOpen();
 #endif
   void onReadingStatsOpen();

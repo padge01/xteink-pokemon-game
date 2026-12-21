@@ -98,7 +98,7 @@ TEST_F(PokemonStoreTest, CorruptNewestWithValidChecksumFallsBack) {
 TEST_F(PokemonStoreTest, FutureVersionAllowsReadingOlderSaveButBlocksOverwrite) {
   ASSERT_TRUE(write(5));
   ASSERT_TRUE(write(6));
-  Storage.files.at(B)[4] = 3;
+  Storage.files.at(B)[4] = 4;
   ASSERT_TRUE(store.load(*s, seed));
   EXPECT_EQ(s->bankedMinutes, 5U);
   EXPECT_FALSE(write(7));
@@ -108,7 +108,7 @@ TEST_F(PokemonStoreTest, OversizedFutureVersionInSlotBIsProtected) {
   ASSERT_TRUE(write(5));
   std::vector<uint8_t> future(MAX_SAVE_BYTES + 128, 0xAB);
   std::memcpy(future.data(), "PKSV", 4);
-  future[4] = 3;
+  future[4] = 4;
   future[5] = 0;
   Storage.files[B] = future;
 
@@ -124,7 +124,7 @@ TEST_F(PokemonStoreTest, OversizedFutureVersionInSlotBIsProtected) {
 TEST_F(PokemonStoreTest, OversizedFutureVersionInBothSlotsRefusesLoadAndOverwrite) {
   std::vector<uint8_t> future(MAX_SAVE_BYTES + 64, 0xCD);
   std::memcpy(future.data(), "PKSV", 4);
-  future[4] = 3;
+  future[4] = 4;
   future[5] = 0;
   Storage.files[A] = future;
   Storage.files[B] = future;

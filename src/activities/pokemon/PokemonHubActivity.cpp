@@ -4,6 +4,7 @@
 #include <I18n.h>
 #include <Memory.h>
 #include <PokemonGame.h>
+#include <PokemonTrainers.h>
 
 #include <algorithm>
 #include <cstring>
@@ -20,16 +21,6 @@
 using namespace pokemon;
 
 namespace {
-void shortPlaceName(char* dest, size_t size, const char* raw) {
-  upper(dest, size, raw);
-  for (const char* suffix : {" CITY", " TOWN", " ISLAND", " GYM"}) {
-    if (auto* p = strstr(dest, suffix)) {
-      *p = '\0';
-      break;
-    }
-  }
-}
-
 bool isInsideArea(const char* name) {
   return strstr(name, "Forest") || strstr(name, "Moon") || strstr(name, "Tunnel") || strstr(name, "Tower") ||
          strstr(name, "Zone") || strstr(name, "Islands") || strstr(name, "Cave");
@@ -43,6 +34,8 @@ int PokemonHubActivity::availableGymIndex() const {
   const bool champion = state->battleProgress >= CHAMPION_GYM_INDEX;
   if (area->gymIndex <= GYM_TOWN_COUNT) {
     if (state->gauntletRound) return 0;
+    // In Saffron City, Silph Co. Giovanni blocks Sabrina until defeated (exact Gen 1 progression).
+    if (area->gymIndex == 6 && state->battleProgress < 6 && silphCoAvailable(*state)) return 0;
     if (champion || area->gymIndex == state->battleProgress + 1) return area->gymIndex;
     return 0;
   }
@@ -53,23 +46,27 @@ int PokemonHubActivity::availableGymIndex() const {
   return 0;
 }
 
-int PokemonHubActivity::buildRows(RowKind (&out)[12]) const {
+int PokemonHubActivity::buildRows(RowKind (&out)[13]) const {
   int n = 0;
   const bool isPaused = state->savedBattle.kind != BattleKind::None;
   const auto* area = kantoArea(state->map.area);
   const bool isTown = area && area->isTown;
+  const bool visiting = state->map.area != state->map.highestUnlockedArea;
 
   if (isPaused) {
     out[n++] = RowKind::Resume;
   } else if (isTown) {
+    if (silphCoAvailable(*state)) out[n++] = RowKind::SilphCo;
     if (availableGymIndex() > 0) out[n++] = RowKind::Gym;
+    if (availableTownGift(*state).speciesId != 0) out[n++] = RowKind::Gift;
     if (partyNeedsRest(state->party) && !state->gauntletRound) out[n++] = RowKind::Center;
     out[n++] = RowKind::PcBox;
     if (state->wildCount > 0) out[n++] = RowKind::Wild;
+    if (visiting) out[n++] = RowKind::ReturnFrontier;
   } else {
     if (state->wildCount > 0) out[n++] = RowKind::Wild;
     if (state->trainerCount > 0) out[n++] = RowKind::Trainer;
-    out[n++] = RowKind::ToggleWalk;
+    out[n++] = visiting ? RowKind::ReturnFrontier : RowKind::ToggleWalk;
   }
 
   out[n++] = RowKind::Divider;
@@ -116,8 +113,24 @@ void PokemonHubActivity::startGymBattle(int gymIndex) {
   });
 }
 
+void PokemonHubActivity::startSilphCoBattle() {
+  auto child = makeUniqueNoThrow<PokemonBattleActivity>(renderer, mappedInput, ui, *state, BattleKind::Road,
+                                                        SILPH_CO_TRAINER_ID);
+  if (!child) {
+    LOG_ERR("PKMN", "Cannot allocate %zu battle bytes", sizeof(PokemonBattleActivity));
+    message = tr(STR_POKEMON_MEMORY);
+    return;
+  }
+  startActivityForResult(std::move(child), [this](const ActivityResult&) {
+    RenderLock lock(*this);
+    state = pokemonService().state();
+    selection = 0;
+    if (!pokemonService().flush()) saveError();
+  });
+}
+
 void PokemonHubActivity::openSelection() {
-  RowKind rows[12];
+  RowKind rows[13];
   const int total = buildRows(rows);
   int selectable = 0;
   RowKind chosen = RowKind::Options;
@@ -131,13 +144,35 @@ void PokemonHubActivity::openSelection() {
 
   std::unique_ptr<Activity> child;
   switch (chosen) {
-    case RowKind::Gym:
-      confirmGymIndex = availableGymIndex();
-      if (confirmGymIndex > 0) {
+    case RowKind::SilphCo:
+      if (silphCoAvailable(*state)) {
+        confirmSilph = true;
         confirmGym = true;
         gymChoice = 0;
       }
       return;
+    case RowKind::Gym:
+      confirmGymIndex = availableGymIndex();
+      if (confirmGymIndex > 0) {
+        confirmSilph = false;
+        confirmGym = true;
+        gymChoice = 0;
+      }
+      return;
+    case RowKind::Gift: {
+      const auto res = pokemonService().claimTownGift();
+      if (res.speciesId) {
+        claimedGift = res;
+        state = pokemonService().state();
+        selection = 0;
+        if (!pokemonService().flush()) saveError();
+      } else if (res.storageFull) {
+        message = tr(STR_POKEMON_BOX_FULL);
+      } else {
+        message = tr(STR_POKEMON_UNAVAILABLE);
+      }
+      return;
+    }
     case RowKind::Center:
       if (pokemonService().restInTown()) {
         message = tr(STR_POKEMON_PARTY_HEALED);
@@ -146,12 +181,15 @@ void PokemonHubActivity::openSelection() {
         message = tr(STR_POKEMON_UNAVAILABLE);
       }
       return;
-    case RowKind::ToggleWalk:
-      if (state->map.area == MAP_CERULEAN_CAVE && state->map.camping) {
-        if (!pokemonService().flyToArea(state->map.highestUnlockedArea)) message = tr(STR_POKEMON_UNAVAILABLE);
-      } else if (!pokemonService().toggleCamp()) {
+    case RowKind::ReturnFrontier:
+      if (!pokemonService().flyToArea(state->map.highestUnlockedArea))
         message = tr(STR_POKEMON_UNAVAILABLE);
-      }
+      else
+        selection = 0;
+      if (!pokemonService().flush()) saveError();
+      return;
+    case RowKind::ToggleWalk:
+      if (!pokemonService().toggleCamp()) message = tr(STR_POKEMON_UNAVAILABLE);
       if (!pokemonService().flush()) saveError();
       return;
     case RowKind::Map:
@@ -206,7 +244,7 @@ void PokemonHubActivity::openSelection() {
       return;
     }
     if (!pokemonService().flush()) saveError();
-    RowKind after[12];
+    RowKind after[13];
     const int n = buildRows(after);
     int idx = 0;
     selection = 0;
@@ -270,15 +308,25 @@ void PokemonHubActivity::loop() {
     }
     retrySave = false;
     message = nullptr;
+  } else if (claimedGift.speciesId) {
+    if (confirm || back) claimedGift = {};
   } else if (confirmGym) {
     if (back) {
       confirmGym = false;
+      confirmSilph = false;
     } else if (delta) {
       gymChoice = (gymChoice + delta + 2) % 2;
     } else if (confirm) {
+      const bool silph = confirmSilph;
       const int idx = confirmGymIndex;
       confirmGym = false;
-      if (gymChoice == 0 && idx > 0) startGymBattle(idx);
+      confirmSilph = false;
+      if (gymChoice == 0) {
+        if (silph)
+          startSilphCoBattle();
+        else if (idx > 0)
+          startGymBattle(idx);
+      }
     }
   } else if (back) {
     finish();
@@ -286,7 +334,7 @@ void PokemonHubActivity::loop() {
   } else if (confirm) {
     openSelection();
   } else {
-    RowKind rows[12];
+    RowKind rows[13];
     const int total = buildRows(rows);
     int n = 0;
     for (int i = 0; i < total; ++i)
@@ -305,17 +353,35 @@ void PokemonHubActivity::journey() {
   ui.text(24, 50, line, 4, Align::Left, ui.w - 48);
 
   const int route = map.area + area->isTown;
+  const bool visiting = map.area != map.highestUnlockedArea;
   bool drewBar = false;
-  if (!area->isTown && map.camping) {
+  if (visiting) {
+    upper(place, sizeof(place), area->name);
+    snprintf(line, sizeof(line), tr(STR_POKEMON_VISITING_FORMAT), place);
+    ui.text(24, 90, line, 2, Align::Left, ui.w - 48);
+  } else if (map.area == MAP_INDIGO_PLATEAU) {
+    if (state->gauntletRound > 0) {
+      snprintf(line, sizeof(line), tr(STR_POKEMON_LEAGUE_ROUND_FORMAT), state->gauntletRound + 1);
+      ui.text(24, 90, line, 2, Align::Left, ui.w - 48);
+    } else if (state->battleProgress >= CHAMPION_GYM_INDEX) {
+      ui.text(24, 90, tr(STR_POKEMON_CHAMPION_CAVE), 2, Align::Left, ui.w - 48);
+    } else {
+      ui.text(24, 90, tr(STR_POKEMON_LEAGUE_READY), 2, Align::Left, ui.w - 48);
+    }
+  } else if (!area->isTown && map.camping) {
     upper(place, sizeof(place), area->name);
     snprintf(line, sizeof(line),
              isInsideArea(area->name) ? tr(STR_POKEMON_STAYING_IN_FORMAT) : tr(STR_POKEMON_STAYING_ON_FORMAT), place);
     ui.text(24, 90, line, 2, Align::Left, ui.w - 48);
   } else if (area->isTown && area->gymIndex > 0 && area->gymIndex <= GYM_TOWN_COUNT &&
              state->battleProgress < area->gymIndex) {
-    shortPlaceName(place, sizeof(place), area->name);
-    snprintf(line, sizeof(line), tr(STR_POKEMON_BEAT_GYM_FORMAT), place);
-    ui.text(24, 90, line, 2, Align::Left, ui.w - 48);
+    if (area->gymIndex == 6 && silphCoAvailable(*state)) {
+      ui.text(24, 90, tr(STR_POKEMON_BEAT_SILPH), 2, Align::Left, ui.w - 48);
+    } else {
+      shortPlaceName(place, sizeof(place), area->name);
+      snprintf(line, sizeof(line), tr(STR_POKEMON_BEAT_GYM_FORMAT), place);
+      ui.text(24, 90, line, 2, Align::Left, ui.w - 48);
+    }
     if (route < MAP_INDIGO_PLATEAU && map.bankedSteps > 0) {
       const auto* road = kantoArea(route);
       snprintf(line, sizeof(line), tr(STR_POKEMON_TIME_FORMAT), map.bankedSteps, road->stepsToNext);
@@ -382,7 +448,8 @@ void PokemonHubActivity::journey() {
   ui.text(ui.w - 32, infoTop + 90, line, 2, Align::Right, 180);
 
   const auto& bag = state->bag;
-  const unsigned balls = bag[BagItem::PokeBall] + bag[BagItem::GreatBall] + bag[BagItem::UltraBall];
+  const unsigned balls =
+      bag[BagItem::PokeBall] + bag[BagItem::GreatBall] + bag[BagItem::UltraBall] + bag[BagItem::MasterBall];
   const unsigned medicine = bag[BagItem::Potion] + bag[BagItem::SuperPotion] + bag[BagItem::HyperPotion] +
                             bag[BagItem::Revive] + bag[BagItem::FullRestore] + bag[BagItem::FullHeal];
   snprintf(line, sizeof(line), tr(STR_POKEMON_BAG_FORMAT), balls, medicine);
@@ -390,7 +457,7 @@ void PokemonHubActivity::journey() {
   for (int i = 0; i < state->party.count; ++i) {
     const auto& p = state->party.members[i];
     move |= p.pendingMoves != 0;
-    evolve |= ready(p);
+    evolve |= readyAny(*state, i);
   }
   ui.center(move || evolve ? 308 : 322, line);
   if (move || evolve)
@@ -399,7 +466,7 @@ void PokemonHubActivity::journey() {
 
 void PokemonHubActivity::menu() {
   const int top = ui.dialogue(352, tr(STR_POKEMON_START), false);
-  RowKind rows[12];
+  RowKind rows[13];
   const int total = buildRows(rows);
   int selectable = 0;
   bool hasDivider = false;
@@ -430,6 +497,10 @@ void PokemonHubActivity::menu() {
       case RowKind::Resume:
         label = tr(STR_POKEMON_RESUME);
         break;
+      case RowKind::SilphCo:
+        label = tr(STR_POKEMON_SILPH_CO);
+        badge = tr(STR_POKEMON_GIOVANNI);
+        break;
       case RowKind::Gym: {
         const int gymIdx = availableGymIndex();
         const auto* area = kantoArea(state->map.area);
@@ -450,6 +521,10 @@ void PokemonHubActivity::menu() {
         }
         break;
       }
+      case RowKind::Gift:
+        label = tr(STR_POKEMON_GIFT_ROW);
+        badge = tr(STR_POKEMON_CLAIM);
+        break;
       case RowKind::Center:
         label = tr(STR_POKEMON_CENTER);
         badge = tr(STR_POKEMON_HEAL);
@@ -467,19 +542,17 @@ void PokemonHubActivity::menu() {
         snprintf(right, sizeof(right), "%d", state->trainerCount);
         badge = right;
         break;
+      case RowKind::ReturnFrontier: {
+        char dest[24];
+        shortPlaceName(dest, sizeof(dest), kantoArea(state->map.highestUnlockedArea)->name);
+        snprintf(left, sizeof(left), tr(STR_POKEMON_RETURN_TO_FORMAT), dest);
+        break;
+      }
       case RowKind::ToggleWalk:
-        if (state->map.camping) {
-          if (state->map.area == MAP_CERULEAN_CAVE) {
-            char dest[24];
-            shortPlaceName(dest, sizeof(dest), kantoArea(state->map.highestUnlockedArea)->name);
-            snprintf(left, sizeof(left), tr(STR_POKEMON_WALK_TO_FORMAT), dest);
-          } else if (state->map.area + 1 <= MAP_INDIGO_PLATEAU) {
-            char dest[24];
-            shortPlaceName(dest, sizeof(dest), kantoArea(state->map.area + 1)->name);
-            snprintf(left, sizeof(left), tr(STR_POKEMON_WALK_TO_FORMAT), dest);
-          } else {
-            label = tr(STR_POKEMON_STAY_ON_ROUTE);
-          }
+        if (state->map.camping && state->map.area + 1 <= MAP_INDIGO_PLATEAU) {
+          char dest[24];
+          shortPlaceName(dest, sizeof(dest), kantoArea(state->map.area + 1)->name);
+          snprintf(left, sizeof(left), tr(STR_POKEMON_WALK_TO_FORMAT), dest);
         } else {
           label = tr(STR_POKEMON_STAY_ON_ROUTE);
         }
@@ -492,7 +565,7 @@ void PokemonHubActivity::menu() {
         break;
       case RowKind::Pokedex:
         label = tr(STR_POKEMON_POKEDEX);
-        snprintf(right, sizeof(right), "%u/151", markedCount(state->caught));
+        snprintf(right, sizeof(right), tr(STR_POKEMON_RATIO_FORMAT), markedCount(state->caught), KANTO_SPECIES_COUNT);
         badge = right;
         break;
       case RowKind::Bag:
@@ -516,18 +589,27 @@ void PokemonHubActivity::menu() {
 }
 
 void PokemonHubActivity::renderGymConfirm() {
-  const bool league = confirmGymIndex >= MAP_LEAGUE_GYM_INDEX;
+  const bool league = !confirmSilph && confirmGymIndex >= MAP_LEAGUE_GYM_INDEX;
   const bool firstLeague = league && state->gauntletRound == 0;
-  char line[64];
-  if (league) {
+  char line[64], artPath[48];
+  const uint8_t portraitId = confirmSilph ? 8 : static_cast<uint8_t>(confirmGymIndex);
+  const bool hasArt = ui.art.drawScaled(renderer, pokemonGymArtPath(portraitId, artPath, sizeof(artPath)),
+                                        Rect{ui.w / 2 - 120, 96, 240, 236});
+  const int titleY = hasArt ? 356 : 200;
+  const int subY = hasArt ? 406 : 264;
+  if (confirmSilph) {
+    ui.header(tr(STR_POKEMON_SILPH_CO));
+    ui.center(titleY, tr(STR_POKEMON_GIOVANNI), 3);
+    ui.center(subY, tr(STR_POKEMON_SILPH_CO));
+  } else if (league) {
     ui.header(tr(STR_POKEMON_POKEMON_LEAGUE));
-    ui.center(200, tr(STR_POKEMON_POKEMON_LEAGUE), 3);
-    if (firstLeague) {
-      ui.center(272, tr(STR_POKEMON_LEAGUE_INTRO));
-    } else if (const auto* g = gymData(confirmGymIndex)) {
+    if (const auto* g = gymData(confirmGymIndex)) {
       upper(line, sizeof(line), g->leaderName);
-      ui.center(272, line, 3);
+      ui.center(titleY, line, 3);
+    } else {
+      ui.center(titleY, tr(STR_POKEMON_POKEMON_LEAGUE), 3);
     }
+    if (firstLeague) ui.center(subY, tr(STR_POKEMON_LEAGUE_INTRO));
   } else {
     char place[24];
     shortPlaceName(place, sizeof(place), kantoArea(state->map.area)->name);
@@ -536,9 +618,8 @@ void PokemonHubActivity::renderGymConfirm() {
     const auto* g = gymData(confirmGymIndex);
     char leader[24];
     upper(leader, sizeof(leader), g ? g->leaderName : "");
-    char title[56];
-    snprintf(title, sizeof(title), "%s · %s", leader, line);
-    ui.center(228, title, 3);
+    ui.center(titleY, leader, 3);
+    ui.center(subY, line);
   }
   const int top = ui.dialogue(192, nullptr, false);
   ui.center(top + 28, firstLeague ? tr(STR_POKEMON_READY_Q) : tr(STR_POKEMON_CHALLENGE_Q));
@@ -556,6 +637,9 @@ void PokemonHubActivity::render(RenderLock&&) {
     ui.box(Rect{16, ui.h / 2 - 56, ui.w - 32, 112});
     ui.center(ui.h / 2 - 8, message);
     ui.footer(retrySave ? tr(STR_POKEMON_RETRY) : nullptr);
+  } else if (claimedGift.speciesId) {
+    drawGiftScreen(renderer, ui, claimedGift.speciesId, claimedGift.level, claimedGift.joinedParty);
+    ui.footer(tr(STR_SELECT), false);
   } else if (confirmGym) {
     renderGymConfirm();
   } else if (state && state->starterSpeciesId) {

@@ -101,7 +101,16 @@ void PokemonBoxActivity::paint() {
       break;
     }
     case View::Actions: {
-      profile(state.box.members[box]);
+      const auto& p = state.box.members[box];
+      profile(p);
+      recordStats(p);
+      for (int i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+        const auto* m = moveData(p.moves[i].moveId);
+        if (!m) continue;
+        upper(line, sizeof(line), m->name);
+        const int x = (i & 1) ? ui.w / 2 + 12 : 24;
+        ui.text(x, 412 + (i >> 1) * 34, line, 2, Align::Left, ui.w / 2 - 36);
+      }
       const int y = ui.dialogue(160, nullptr, false) + 44;
       row(72, y, room() ? tr(STR_POKEMON_WITHDRAW) : tr(STR_POKEMON_SWAP), !selected);
       row(72, y + 54, tr(STR_POKEMON_RELEASE), selected);

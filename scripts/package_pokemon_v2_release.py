@@ -14,6 +14,19 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ITEMS = ("moon-stone", "fire-stone", "thunder-stone", "water-stone", "leaf-stone")
+BAG_HERO_ITEMS = (
+    "link-cable",
+    "poke-ball",
+    "great-ball",
+    "ultra-ball",
+    "master-ball",
+    "potion",
+    "super-potion",
+    "hyper-potion",
+    "revive",
+    "full-restore",
+    "full-heal",
+)
 FIRMWARE_NAME = "firmware-x3-x4.bin"
 YELLOW_FIXED_ART: dict[Path, tuple[int, int]] = {
     Path("items/poke-ball.bmp"): (18, 18),
@@ -42,7 +55,7 @@ def expected_art() -> dict[Path, tuple[int, int]]:
 
 
 def expected_yellow_art() -> dict[Path, tuple[int, int, int, int]]:
-    """Return (min_w, max_w, min_h, max_h) bounds for all 1,226 Yellow SD-pack BMPs."""
+    """Return (min_w, max_w, min_h, max_h) bounds for all 1,269 Yellow SD-pack BMPs."""
     files: dict[Path, tuple[int, int, int, int]] = {
         relative: (w, w, h, h) for relative, (w, h) in expected_art().items()
     }
@@ -53,6 +66,13 @@ def expected_yellow_art() -> dict[Path, tuple[int, int, int, int]]:
             files[Path("ui") / f"{species_id:03}-{scale}.bmp"] = (1, limit, 1, limit)
     for relative, (w, h) in YELLOW_FIXED_ART.items():
         files[relative] = (w, w, h, h)
+    for item in BAG_HERO_ITEMS:
+        files[Path("heroes/items") / f"{item}.bmp"] = (1, 64, 1, 64)
+    for gym in range(1, 14):
+        files[Path("trainers") / f"gym-{gym:02}.bmp"] = (1, 240, 1, 240)
+    for cls in range(18):
+        files[Path("trainers") / f"class-{cls:02}.bmp"] = (1, 240, 1, 240)
+    files[Path("trainers/red.bmp")] = (1, 240, 1, 240)
     return files
 
 

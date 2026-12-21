@@ -26,7 +26,7 @@ inline uint32_t crc32(const uint8_t* bytes, size_t count, uint32_t previous = 0)
 }
 
 inline void reset(PokemonState& state) {
-  // In-place construction in caller storage avoids a 9.8 KB assignment temporary.
+  // In-place construction in caller storage avoids a large stack assignment temporary.
   ::new (static_cast<void*>(&state)) PokemonState{};
 }
 }  // namespace pokemon::save

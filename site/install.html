@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="Download and install Xteink Pokémon Game for the Xteink X3 and X4 (CrossInk 2.1.0)."
+    >
+    <link rel="stylesheet" href="./style.css">
+    <title>Install Xteink Pokémon Game</title>
+  </head>
+  <body>
+    <main class="manual">
+      <header class="manual-head">
+        <div>
+          <h1>Xteink Pokémon Game</h1>
+          <p class="subtitle">
+            Upgraded from the v0.1 leveler into a full Gen 1 Kanto game on CrossInk 2.1.0.
+            Built for Xteink X3 &amp; X4 (physically tested on X3 so far).
+          </p>
+        </div>
+        <div class="sprites" aria-hidden="true">
+          <img class="pixel" src="./assets/pikachu.png" alt="">
+          <img class="pixel" src="./assets/charmander.png" alt="">
+        </div>
+      </header>
+
+      <img
+        class="hero-shot"
+        src="./hero-banner.png"
+        alt="Oak's Lab, Viridian Forest Hub, Kanto Town Map, and Gen 1 Battle on Xteink e-ink"
+      >
+
+      <p class="release-status" id="release-status" role="status">Finding the latest release…</p>
+
+      <div class="cta-row">
+        <a class="btn-primary" id="download-full" aria-disabled="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" fill="#fff" stroke="#141414" stroke-width="1.5" />
+            <path d="M1.5 8h13" stroke="#141414" stroke-width="1.5" />
+            <path d="M1.5 8a6.5 6.5 0 0 1 13 0z" fill="#e03131" />
+            <circle cx="8" cy="8" r="2.2" fill="#fff" stroke="#141414" stroke-width="1.4" />
+          </svg>
+          <span id="download-full-label">Download full pack (.zip)</span>
+        </a>
+        <div class="cta-links">
+          <span>Includes firmware + 1,269 sprites</span>
+          <a id="download-firmware" aria-disabled="true">Firmware only (.bin)</a>
+          <a id="download-checksums" href="https://github.com/padge01/xteink-pokemon-game/releases">SHA-256</a>
+        </div>
+      </div>
+
+      <section class="gb-frame" aria-label="Install instructions">
+        <div class="gb-inner">
+          <div class="gb-tabs" role="tablist" aria-label="Install route">
+            <button class="gb-tab" role="tab" id="tab-x3" aria-selected="true" aria-controls="pane-x3" data-tab="x3" type="button">
+              X3 · SD Card
+            </button>
+            <button class="gb-tab" role="tab" id="tab-x4" aria-selected="false" aria-controls="pane-x4" data-tab="x4" type="button">
+              X4 · USB or SD
+            </button>
+            <button class="gb-tab" role="tab" id="tab-wifi" aria-selected="false" aria-controls="pane-wifi" data-tab="wifi" type="button">
+              Wi-Fi Update
+            </button>
+          </div>
+
+          <div class="route-pane active" id="pane-x3" role="tabpanel" aria-labelledby="tab-x3">
+            <ol class="steps">
+              <li>
+                Download and extract the full-install ZIP. <strong>Do not copy the ZIP file itself to the SD card.</strong>
+              </li>
+              <li>
+                Back up any <code>/.crosspoint/pokemon*.bin</code> saves if upgrading from v0.1, then copy
+                <code>firmware-x3-x4.bin</code> and merge the <code>pokemon/</code> folder onto the SD-card root.
+                <strong>Do not format or delete existing folders</strong> (your books, sleep covers, reading progress, and saves stay untouched).
+              </li>
+              <li>
+                Put the card back in your X3 and open
+                <strong>Settings → System → SD Card Firmware Update → firmware-x3-x4.bin</strong>.
+              </li>
+              <li>
+                Open <strong>Pokémon</strong> from Home. Existing v0.1 saves can be imported inside the game without touching the originals.
+              </li>
+            </ol>
+            <p class="route-note">
+              Coming from stock X3 firmware? Install CrossInk once via
+              <a href="https://inky.crossink.dev/#flash-tools" target="_blank" rel="noopener">Inky Flash Tools</a>
+              (tick <strong>I have a locked device</strong> for the SD <code>update.bin</code> method), then run step 3.
+            </p>
+          </div>
+
+          <div class="route-pane" id="pane-x4" role="tabpanel" aria-labelledby="tab-x4">
+            <ol class="steps">
+              <li>
+                Download and extract the full-install ZIP, then merge the <code>pokemon/</code> folder onto your microSD card root.
+              </li>
+              <li>
+                <strong>Already on CrossInk:</strong> copy <code>firmware-x3-x4.bin</code> to the SD-card root too and run
+                <strong>Settings → System → SD Card Firmware Update</strong>.
+              </li>
+              <li>
+                <strong>Coming from stock X4:</strong> connect your X4 with a data USB-C cable in Chrome or Edge, open
+                <a href="https://xteink.dve.al/" target="_blank" rel="noopener">xteink.dve.al</a>
+                (or <a href="https://inky.crossink.dev/#flash-tools" target="_blank" rel="noopener">Inky Flash Tools</a>),
+                and flash the extracted <code>firmware-x3-x4.bin</code>.
+              </li>
+              <li>
+                When flashing finishes, unplug, press <strong>Reset</strong>, and hold <strong>Power</strong> for 3 seconds.
+              </li>
+            </ol>
+            <p class="route-note">
+              Note: X4 Classic, X4 Pro, and Sticky use a different ESP32-S3 chip and are not supported by this binary yet.
+            </p>
+          </div>
+
+          <div class="route-pane" id="pane-wifi" role="tabpanel" aria-labelledby="tab-wifi">
+            <ol class="steps">
+              <li>
+                Use this Firmware-only Wi-Fi update route once the 1,269-sprite <code>/pokemon/</code> folder is already on your SD card.
+              </li>
+              <li>
+                Download <strong>Firmware only (.bin)</strong> above.
+              </li>
+              <li>
+                Open <strong>File Transfer</strong> on your reader and upload <code>firmware-x3-x4.bin</code> to the SD-card root from your browser.
+              </li>
+              <li>
+                Exit File Transfer and run <strong>Settings → System → SD Card Firmware Update</strong>.
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <footer class="manual-foot">
+        <p class="foot-note">
+          Xteink X3 &amp; X4 only (not X4 Classic, X4 Pro, or Sticky). Back up your SD card first.
+          Want the simpler original v0.1 leveler? <a href="./install.html?release=v0.1.1">Download v0.1.1</a> (X3-only, CrossInk 1.5; CrossInk 2.1 update on the way).
+        </p>
+        <div class="foot-links">
+          <a href="https://github.com/padge01/xteink-pokemon-game/releases">Releases</a>
+          <a href="https://github.com/padge01/xteink-pokemon-game">GitHub</a>
+          <a href="https://ko-fi.com/padge01" target="_blank" rel="noopener">Ko-fi</a>
+        </div>
+      </footer>
+    </main>
+
+    <script type="module">
+      import { fetchRelease } from './release-client.js';
+
+      const status = document.querySelector('#release-status');
+      const fullDownload = document.querySelector('#download-full');
+      const fullLabel = document.querySelector('#download-full-label');
+      const firmwareDownload = document.querySelector('#download-firmware');
+      const checksumDownload = document.querySelector('#download-checksums');
+      const requestedRelease = new URLSearchParams(location.search).get('release') ?? '';
+
+      // Inline route tabs
+      const tabs = document.querySelectorAll('[role="tab"][data-tab]');
+      const panes = document.querySelectorAll('[role="tabpanel"]');
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+          panes.forEach((p) => p.classList.toggle('active', p.id === 'pane-' + tab.dataset.tab));
+        });
+      });
+
+      fetchRelease(requestedRelease)
+        .then((release) => {
+          status.textContent = requestedRelease
+            ? 'Selected release: v' + release.version
+            : 'Latest release: v' + release.version;
+          firmwareDownload.href = release.firmwareUrl;
+          firmwareDownload.removeAttribute('aria-disabled');
+          checksumDownload.href = release.checksumUrl;
+          if (release.fullInstallUrl) {
+            fullDownload.href = release.fullInstallUrl;
+            fullDownload.removeAttribute('aria-disabled');
+            fullLabel.textContent = 'Download v' + release.version + ' Full Pack (.zip)';
+          } else {
+            fullLabel.textContent = 'Full install not available for this release';
+          }
+        })
+        .catch((error) => {
+          status.textContent = 'Release downloads could not be loaded. Use the Releases link below.';
+          console.error(error);
+        });
+    </script>
+  </body>
+</html>

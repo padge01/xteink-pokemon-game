@@ -26,6 +26,7 @@ class PokemonArt {
                 int scale);
   bool tiles(const char* path, uint8_t* output, int columns, int rows);
   bool front(const GfxRenderer& renderer, uint16_t id, Rect bounds, int scale);
+  bool thumbnail(const GfxRenderer& renderer, uint16_t id, Rect bounds);
   bool back(const GfxRenderer& renderer, uint16_t id, int left, int bottom);
   bool card(const GfxRenderer& renderer, uint16_t id, Rect bounds);
 

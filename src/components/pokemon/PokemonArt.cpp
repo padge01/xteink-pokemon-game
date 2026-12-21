@@ -147,6 +147,46 @@ bool PokemonArt::front(const GfxRenderer& renderer, uint16_t id, Rect bounds, in
                     std::min(bounds.width / 120, bounds.height / 90));
 }
 
+bool PokemonArt::thumbnail(const GfxRenderer& renderer, uint16_t id, Rect bounds) {
+  char path[48];
+  // Decimate the 3x Yellow front sprite cleanly (every 3rd pixel) so native 56x56 art stays crisp
+  // inside a ~60px Home strip without OR-darkening ordered dither dots.
+  if (Storage.exists(pokemonFrontArtPath(id, 3, path, sizeof(path)))) {
+    FsFile file;
+    if (openPath(file, path)) {
+      bitmap.emplace(file);
+      const auto stream = [&]() {
+        if (bitmap->parseHeaders() != BmpReaderError::Ok || !bitmap->is1Bit()) return false;
+        const int w = bitmap->getWidth(), h = bitmap->getHeight();
+        if (w <= 0 || h <= 0 || bitmap->getRowBytes() > static_cast<int>(sizeof(raw)) ||
+            (w + 3) / 4 > static_cast<int>(sizeof(decoded)))
+          return false;
+        const int step =
+            std::max(1, std::max((w + bounds.width - 1) / bounds.width, (h + bounds.height - 1) / bounds.height));
+        const int outW = (w + step - 1) / step;
+        const int outH = (h + step - 1) / step;
+        const int left = bounds.x + (bounds.width - outW) / 2;
+        const int top = bounds.y + (bounds.height - outH) / 2;
+        for (int row = 0; row < h; ++row) {
+          if (bitmap->readNextRow(decoded, raw) != BmpReaderError::Ok) return false;
+          const int y = bitmap->isTopDown() ? row : h - 1 - row;
+          if (y % step != step / 2) continue;
+          const int dy = top + y / step;
+          for (int x = step / 2; x < w; x += step) {
+            if (!(decoded[x / 4] & (0x80 >> (2 * (x % 4))))) renderer.fillRect(left + x / step, dy, 1, 1);
+          }
+        }
+        return true;
+      };
+      const bool ok = stream();
+      bitmap.reset();
+      file.close();
+      if (ok) return true;
+    }
+  }
+  return drawScaled(renderer, pokemonSpeciesArtPath(id, false, path, sizeof(path)), bounds, 1);
+}
+
 bool PokemonArt::back(const GfxRenderer& renderer, uint16_t id, int left, int bottom) {
   char path[48];
   if (read(&renderer, pokemonBackArtPath(id, path, sizeof(path)), Rect{left, bottom - 144, 144, 144}, 1, nullptr, true))

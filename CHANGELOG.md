@@ -1,4 +1,4 @@
-## [Unreleased]
+## [v1.0.0] - 2026-12-20
 
 ### Added
 
@@ -13,19 +13,23 @@
 - Choose which party member to heal when you use medicine in battle.
 - Find Great Balls, Ultra Balls and stronger medicine as you earn badges. Gym and League wins also pay supplies, including in rematches.
 - Added a [Pokémon player guide](docs/pokemon/README.md) covering installation, v0.1 saves, reading credit and controls.
-- Added the underlying rules for a 50-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches.
+- Added the underlying rules for a 25-hour Kanto journey, post-game Cerulean Cave encounters and trainer rematches.
 - Added reading credit, party growth, catching and resumable battle rules for the Pokémon game. Catching a wild Pokémon earns the same XP as defeating it.
-- Pokémon builds now save active reading minutes from EPUB, TXT and XTC books, even before you choose a starter. Two alternating saves protect progress if a write is interrupted. Original v0.1 saves stay untouched.
+- Pokémon builds save active reading minutes from EPUB, TXT and XTC books once a save is started. Two alternating `PKSV` v3 saves protect progress if a write is interrupted (seamlessly migrating `PKSV` v1/v2 saves), and original v0.1 saves stay untouched.
 
 - On Pokémon builds, when party and PC Box are both full, selecting a wild encounter shows a warning (`PC BOX FULL!` / `CANNOT CATCH`) before consuming the encounter so rare encounters stay safe until you make room or choose `FIGHT ONLY`.
 - On Pokémon builds, v0.1 save opening checks report when only an older snapshot fits, when a v0.1 save exceeds v1 limits, or when reading fails instead of disguising them as a fresh install. Imports verify the previewed snapshot sequence.
-- On Pokémon builds, the Hub shows a transient one-line reading recap (`READ 24M · +12 XP` or `READ 1H 15M · +37 XP`) after an active reading session, clearing when you leave the Hub.
+- On Pokémon builds, the Hub shows a reading recap (`READ 24M · +36 XP` or `READ 1H 15M · +112 XP`) after active reading sessions, persisting across deep sleep via `/.crosspoint/pokemon-recap` until you leave the Hub.
 - On Pokémon builds, wild queues mark already-caught species with a Poké Ball dot and `CAUGHT`, and selecting any queued wild Pokémon or road trainer opens a preview screen with `FIGHT` and `SKIP` (keeping the full-box warning before consuming wild encounters).
-- On Pokémon builds, select the current town on the Map to rest and heal the whole party (`REST · HEAL PARTY`), jump pages in the PC Box with the side buttons, see a move's type, power, and accuracy before replacing a move, remember each party member's last chosen move in battle, view League victory supply rewards in the victory box, and see `5 IN A ROW · NO FLYING` when selecting Lorelei.
-- On Pokémon builds, added 42 fixed Red/Blue route trainers across all 14 main-path routes with permanent defeat tracking, skip-to-revisit behavior, victory supply drops, and post-Champion Lv55–75 rematches.
-- On Pokémon builds, added **Revive** and **Full Heal** (usable in the bag and in battle), faster wild encounter checks (every 10 min, guaranteed by 30 min), and 30-min supply checks (keeping evolution stone pity hourly).
-- On Pokémon builds, added `PKSV` v2 saves (backward-compatible with v1) and 3 independent save slots switchable from **OPTIONS**.
-- On Pokémon builds, replaced the Gyms spreadsheet with a spoiler-free Game Boy **TRAINER CARD** featuring crisp 24×24 1-bit Kanto Gym Badges (`/pokemon/ui/badges.bmp`, 1,226 BMPs in the SD pack), reading time, trainer count, and Pokédex progress.
+- On Pokémon builds, jump pages in the PC Box and TM lists with the side buttons, see full move type, power, and accuracy on both incoming and existing moves, remember each party member's last chosen move in battle, and view League victory supply rewards and first-time TM unlocks in the victory box.
+- On Pokémon builds, added 44 fixed Red/Blue route trainers across all 14 main-path routes (including 2 Rocket Grunts at the top of Pokémon Tower), spaced evenly by route progress with backlog draining, permanent defeat tracking, skip-to-revisit behavior, victory supply drops, and post-Champion Lv55–75 rematches.
+- On Pokémon builds, added exact Pokémon Yellow Lv10 starter gifts (Bulbasaur in Cerulean City before Misty, Charmander from the Route 24 boy after Misty, and Squirtle from Officer Jenny after Lt. Surge) and removed starter lines `#001`–`#009` from wild grass (keeping Pikachu in Viridian Forest).
+- On Pokémon builds, added **SILPH CO.** (Giovanni's 4-Pokémon Gen 1 team) in Saffron City gating Saffron Gym and awarding the one-time **Master Ball**.
+- On Pokémon builds, added **Revive** and **Full Heal** (usable in the bag and in battle), faster wild encounter checks (every 10 min, guaranteed by 30 min), 20-min trail supply checks, and 30-min Evolution Stone / Link Cable checks (20% chance, guaranteed by 2.5 hours).
+- On Pokémon builds, added `PKSV` v3 saves (seamlessly migrating v1/v2 saves) and 3 independent save slots switchable from **OPTIONS** (with lead Pokémon sprites on occupied slots).
+- On Pokémon builds, added 32 authentic 1998 Pokémon Yellow trainer portraits (all 8 Gym Leaders, Elite Four, Blue, Giovanni, all 18 route trainer classes, and Red on the **TRAINER CARD**) plus individual icons and descriptions for all 16 Bag items (1,269 BMPs total in the SD pack, with clean fallbacks for older packs).
+- On Pokémon builds, added a reusable **TM CASE** containing all 55 authentic Pokémon Yellow TMs and HMs (TM01–TM50 + HM01–HM05, generated from `pret/pokeyellow` compatibility) unlocked cleanly across Badges 1–8, accessible from both **ITEM** (`ABLE` / `KNOWN` / `NO` party picker) and **POKéMON** (`TEACH TM`).
+- On Pokémon builds, added permanent **RENAME** (10-character Gen 1 cap) and **RELEARN MOVE** in **POKéMON**, a post-catch nickname prompt (`NO` selected by default), an **EVOLVED!** celebration screen for both level-up and Stone/Link Cable evolutions (including direct Stone evolution and Eevee's stone picker from **POKéMON**), opponent Poké Ball team indicators (`● ● ○ ○`) and real trainer/Giovanni names in battle, a clear blackout recovery message (`Blacked out! Rushed to <TOWN> POKéMON CENTER!`), a **HALL OF FAME** winning-party screen on beating Champion Blue, and a 151/151 Pokédex **DIPLOMA** on the **TRAINER CARD**.
 
 ### Changed
 
@@ -33,11 +37,14 @@
 - Nicknames appear in the PC Box and when you open a Pokémon, with the species name below.
 - After a catch, see whether the Pokémon joined your party or went to the PC Box. When a trainer has another Pokémon, the battle summary names it if there's room.
 - Disabled stock CrossInk OTA update checks and installs on Pokémon builds so updating from Settings cannot replace the Pokémon firmware with stock CrossInk.
-- Updated `scripts/package_pokemon_v2_release.py` to validate and package the full 1,226-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
-- Redesigned the Pokémon Hub to adapt naturally to Town vs Route with plain-English status lines, in-town Gym/League confirmation cards, conditional **POKéMON CENTER** healing, and an **OPTIONS** screen for Sleep Card, Save Slots, and on-route PC Box access.
+- Updated `scripts/generate_pokemon_ui_art.py` and `scripts/package_pokemon_v2_release.py` to support the full 1,269-BMP Yellow SD pack alongside `firmware-x3-x4.bin`.
+- Redesigned the Pokémon Hub to adapt naturally to Town vs Route with plain-English status lines, in-town Gym/League/Silph Co. confirmation cards, conditional **POKéMON CENTER** healing, and an **OPTIONS** screen for Sleep Card, Save Slots, and on-route PC Box access.
 - Simplified **TOWN MAP** to inspect and Fly with black-cased white visited road ribbons, bold visited town markers, diamond player position, and corner-bracket selection reticles.
-- Added a friendly note on the v0.1 save import screen explaining that imported teams start in Pallet Town and high-level teams breeze through early Gyms.
-- The universal X3/X4 Pokémon build uses 6,314,149 bytes of linked flash and 77,540 bytes of static RAM. Its 6,328,880-byte image leaves 224,720 bytes in the OTA slot. Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
+- Added a dedicated confirmation step before importing a v0.1 save noting that imported teams start in Pallet Town and early Gyms may feel easy with a strong team.
+- Gated **Zapdos** (Lv50, Rock Tunnel) behind Badge 5 (Fuchsia / Surf) and made all five Legendary Pokémon one-of-a-kind once caught (respawning if fled or KO'd so 151/151 remains completable).
+- Tuned the full Kanto walk to **25 hours** (1,500 minutes) with reading XP at `3 XP / 2 min`, ~1.5× battle XP, 20-minute trail supplies, 30-minute Evolution Stone/Link Cable drops (20% chance, guaranteed by 2.5 hours), a 2-minute initial reading window on book open, reading recap persistence across deep sleep, and 50%-capped Gym banking that fires crossed route trainer milestones on release.
+- Stopped banking reading time before a starter is chosen, bumped PC Box capacity to **240** Pokémon (12 Gen 1 boxes of 20) with automatic HP/status/PP healing when catches overflow to PC, auto-healed the party on Champion victory, showed honest `VISITING <PLACE>` headers with one-tap `RETURN TO <FRONTIER>` when away from your frontier, showed Indigo Plateau League round/Champion status in the Hub, included undefeated Gyms/Silph Co./Town Gifts in the Home pending badge, synced Stone/Link Cable evolutions into the Hub and Party prompts, showed full `TYPE · PWR · ACC` for existing moves in Summary and Move Replace, and paginated the in-battle **ITEM** screen with item icons and descriptions.
+- The universal X3/X4 Pokémon build uses 6,341,141 bytes of linked flash and 77,668 bytes of static RAM. Its 6,355,872-byte image leaves 197,728 bytes in the OTA slot. Stock flash and static RAM usage are unchanged (+0 B vs `4eefdc6c27`).
 
 ### Fixed
 

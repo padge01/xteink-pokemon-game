@@ -927,12 +927,8 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
       result.drainApplied = true;
     }
   } else if (moveId == LEECH_SEED_MOVE_ID) {
-    const SpeciesData* defenderSpecies = speciesData(defender.speciesId);
-    bool isGrassType = false;
-    if (defenderSpecies != nullptr) {
-      const EffectiveTypes defenderTypes = effectiveTypesFor(defender, *defenderSpecies);
-      isGrassType = defenderTypes.primary == PokemonType::Grass || defenderTypes.secondary == PokemonType::Grass;
-    }
+    const bool isGrassType =
+        defenderTypes.primary == PokemonType::Grass || defenderTypes.secondary == PokemonType::Grass;
     if (isGrassType || defender.seeded || defender.substituteHp > 0) {
       result.event = BattleLogEvent::MoveNoEffect;
     } else {
@@ -992,7 +988,6 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
       result.redirectedMoveId = copiedMoveId;
     }
   } else if (moveId == TRANSFORM_MOVE_ID) {
-    const SpeciesData* defenderSpecies = speciesData(defender.speciesId);
     if (attacker.transformed || defenderSpecies == nullptr) {
       result.event = BattleLogEvent::MoveFailed;
     } else {
@@ -1015,11 +1010,9 @@ void resolveGenericMoveEffect(BattleCombatant& attacker, BattleCombatant& defend
       result.event = BattleLogEvent::Transformed;
     }
   } else if (moveId == CONVERSION_MOVE_ID) {
-    const SpeciesData* defenderSpecies = speciesData(defender.speciesId);
     if (defenderSpecies == nullptr) {
       result.event = BattleLogEvent::MoveNoEffect;
     } else {
-      const EffectiveTypes defenderTypes = effectiveTypesFor(defender, *defenderSpecies);
       attacker.conversionType1 = defenderTypes.primary;
       attacker.conversionType2 = defenderTypes.secondary;
       result.event = BattleLogEvent::ConversionApplied;

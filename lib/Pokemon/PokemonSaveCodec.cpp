@@ -8,7 +8,8 @@
 namespace pokemon {
 namespace {
 constexpr uint16_t VERSION_V1 = 1;
-constexpr uint16_t VERSION = 2;
+constexpr uint16_t VERSION_V2 = 2;
+constexpr uint16_t VERSION = 3;
 constexpr size_t CRC_OFFSET = SAVE_HEADER_BYTES - 4;
 uint32_t checksum(const uint8_t* bytes, size_t length) {
   return save::crc32(bytes + SAVE_HEADER_BYTES, length - SAVE_HEADER_BYTES, save::crc32(bytes, CRC_OFFSET));
@@ -111,7 +112,7 @@ bool payload(IO& io, State& s, uint32_t& rng, uint16_t version) {
       !io(s.wildMisses, s.trainerMisses, s.stoneMisses, s.wildCount, s.trainerCount) || s.wildCount > WILD_CAPACITY ||
       s.trainerCount > TRAINER_CAPACITY)
     return false;
-  if (version >= VERSION) {
+  if (version >= VERSION_V2) {
     uint32_t lo = static_cast<uint32_t>(s.defeatedTrainers);
     uint32_t hi = static_cast<uint32_t>(s.defeatedTrainers >> 32);
     if (!io(lo, hi)) return false;
@@ -126,7 +127,7 @@ bool payload(IO& io, State& s, uint32_t& rng, uint16_t version) {
   for (uint8_t i = 0; i < s.trainerCount; ++i) {
     auto& t = s.trainers[i];
     if (!io(t.seed, t.trainerClass, t.level)) return false;
-    if (version >= VERSION) {
+    if (version >= VERSION_V2) {
       if (!io(t.trainerId)) return false;
     } else if constexpr (!std::is_const_v<State>) {
       t.trainerId = REMATCH_TRAINER_ID;
@@ -137,7 +138,7 @@ bool payload(IO& io, State& s, uint32_t& rng, uint16_t version) {
   if (!io(b.wildGender, b.gymIndex, b.playerSlot, b.foeSlot, b.foeCount, b.participants, b.runAttempts) ||
       b.foeCount > b.team.size())
     return false;
-  if (version >= VERSION) {
+  if (version >= VERSION_V2) {
     if (!io(b.trainerId)) return false;
   } else if constexpr (!std::is_const_v<State>) {
     b.trainerId = REMATCH_TRAINER_ID;
@@ -206,10 +207,11 @@ bool validBattle(const PokemonState& s) {
              ? b.gymIndex != MAP_LEAGUE_GYM_INDEX + s.gauntletRound || s.battleProgress < GYM_TOWN_COUNT
              : s.gauntletRound || (s.battleProgress < GYM_COUNT && b.gymIndex != s.battleProgress + 1)))
       return false;
-  } else if (b.gymIndex || s.gauntletRound || b.foeCount > 3)
+  } else if (b.gymIndex || s.gauntletRound || b.foeCount > (b.trainerId == SILPH_CO_TRAINER_ID ? 4 : 3))
     return false;
   if (b.kind == BattleKind::Road) {
-    if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId >= kantoTrainerCount()) return false;
+    if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId != SILPH_CO_TRAINER_ID && b.trainerId >= kantoTrainerCount())
+      return false;
   } else if (b.trainerId != REMATCH_TRAINER_ID) {
     return false;
   }
@@ -261,7 +263,8 @@ bool validSaveState(const PokemonState& s) {
       return false;
   } else if (!isStarterSpecies(s.starterSpeciesId) || !s.party.count || s.bankedMinutes)
     return false;
-  if (kantoTrainerCount() < 64 && (s.defeatedTrainers >> kantoTrainerCount()) != 0) return false;
+  const uint64_t routeBits = s.defeatedTrainers & ~(uint64_t{1} << SILPH_CO_TRAINER_ID);
+  if (kantoTrainerCount() < 64 && (routeBits >> kantoTrainerCount()) != 0) return false;
   for (uint8_t i = 0; i < s.party.count; ++i)
     if (!validRecord(s.party.members[i], s.caught)) return false;
   for (uint8_t i = 0; i < s.box.count; ++i)
@@ -280,7 +283,7 @@ bool validSaveState(const PokemonState& s) {
 bool inspectSave(const uint8_t* bytes, size_t length, SaveHeader& header) {
   if (!bytes || length < SAVE_HEADER_BYTES || length > MAX_SAVE_BYTES || std::memcmp(bytes, "PKSV", 4)) return false;
   const uint16_t version = save::read16(bytes + 4);
-  if ((version != VERSION_V1 && version != VERSION) || !save::read32(bytes + 6) ||
+  if ((version < VERSION_V1 || version > VERSION) || !save::read32(bytes + 6) ||
       save::read32(bytes + 10) != length - SAVE_HEADER_BYTES ||
       save::read32(bytes + CRC_OFFSET) != checksum(bytes, length))
     return false;
@@ -304,7 +307,18 @@ bool decodeSave(const uint8_t* bytes, size_t length, PokemonState& s, uint32_t& 
   const uint16_t version = save::read16(bytes + 4);
   save::reset(s);
   Reader in{bytes + SAVE_HEADER_BYTES, length - SAVE_HEADER_BYTES};
-  return payload(in, s, rng, version) && !in.left && validSaveState(s);
+  if (!payload(in, s, rng, version) || in.left) return false;
+  if (version < VERSION) {
+    // v1/v2 saves used the 50-hour map (2x route steps and 100% gym bank cap).
+    // Scale proportionally to the 25-hour map and 50% bank cap on load.
+    if (const auto* area = kantoArea(s.map.area)) {
+      if (area->stepsToNext)
+        s.map.steps = std::min<uint16_t>(s.map.steps / 2, static_cast<uint16_t>(area->stepsToNext - 1));
+    }
+    const uint16_t cap = kantoGymBankCap(s.map.highestUnlockedArea);
+    s.map.bankedSteps = std::min<uint16_t>(s.map.bankedSteps / 2, cap);
+  }
+  return validSaveState(s);
 }
 }  // namespace pokemon
 #endif

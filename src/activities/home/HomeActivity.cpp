@@ -1,6 +1,7 @@
 #include "HomeActivity.h"
 
 #if defined(CROSSINK_ENABLE_POKEMON)
+#include "components/pokemon/PokemonHomeAccessory.h"
 #include "pokemon/PokemonHooks.h"
 #endif
 
@@ -841,6 +842,7 @@ void HomeActivity::onEnter() {
   Activity::onEnter();
 #if defined(CROSSINK_ENABLE_POKEMON)
   refreshPokemonLabel();
+  pokemonHome_ = PokemonHooks::homeSnapshot();
 #endif
 
   hasPlugins = SETTINGS.pluginsEnabled != 0;
@@ -2285,12 +2287,29 @@ void HomeActivity::render(RenderLock&&) {
     coverRectY = homeTop;
     coverRectW = safe.width;
     coverRectH = metrics.homeCoverTileHeight;
+#if defined(CROSSINK_ENABLE_POKEMON)
+    constexpr int kDashPokemonStripH = 68;
+    const bool showDashPokemon =
+        isDashboardTheme() && pokemonHome_.speciesId != 0 && pokemon::pokemonHomeAccessorySupported(SETTINGS.uiTheme);
+    if (showDashPokemon) {
+      coverRectH =
+          std::min(metrics.homeCoverTileHeight, std::max(0, safe.y + safe.height - homeTop - kDashPokemonStripH - 4));
+    }
+#endif
 
-    GUI.drawRecentBookCover(renderer, Rect{safe.x, homeTop, safe.width, metrics.homeCoverTileHeight}, recentBooks,
-                            selectorIndex, coverRendered, coverBufferStored, bufferRestored,
+    GUI.drawRecentBookCover(renderer, Rect{safe.x, homeTop, safe.width, coverRectH}, recentBooks, selectorIndex,
+                            coverRendered, coverBufferStored, bufferRestored,
                             std::bind(&HomeActivity::storeCoverBuffer, this),
                             (isDashboardTheme() || hasAnyBookStats(currentBookStats)) ? &currentBookStats : nullptr,
                             currentBookProgressPercent, &globalStats, currentBookChapterTitle.c_str());
+
+#if defined(CROSSINK_ENABLE_POKEMON)
+    if (showDashPokemon) {
+      pokemon::drawPokemonHomeAccessory(
+          renderer, pokemonHome_,
+          Rect{safe.x, safe.y + safe.height - kDashPokemonStripH, safe.width, kDashPokemonStripH});
+    }
+#endif
 
     const int homeNavCount = minimalHomeNavCount(!recentBooks.empty());
     if (minimalHomeNavIndex >= homeNavCount) {
@@ -2372,6 +2391,21 @@ void HomeActivity::render(RenderLock&&) {
   auto menuItems = buildSelectableHomeMenuItems(hasPlugins, hasReadingStats, hasBookmarks, hasClippings,
                                                 metrics.homeContinueReadingInMenu && !recentBooks.empty());
   int homeCoverTileHeight = metrics.homeCoverTileHeight;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  constexpr int kHomePokemonStripH = 68;
+  const bool showHomePokemonStrip =
+      pokemonHome_.speciesId != 0 && pokemon::pokemonHomeAccessorySupported(SETTINGS.uiTheme);
+  if (showHomePokemonStrip) {
+    const int menuRows = std::min(5, static_cast<int>(menuItems.size()));
+    const int requiredMenuHeight =
+        metrics.verticalSpacing + menuRows * metrics.menuRowHeight + std::max(0, menuRows - 1) * metrics.menuSpacing;
+    const int maxCoverForStrip =
+        safe.y + safe.height - homeTop - kHomePokemonStripH - 6 - metrics.homeMenuTopOffset - requiredMenuHeight;
+    if (maxCoverForStrip >= 150 && maxCoverForStrip < homeCoverTileHeight) {
+      homeCoverTileHeight = maxCoverForStrip;
+    }
+  }
+#endif
   if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::CLASSIC) {
     // Keep the four always-present actions clear of the button-hint strip on
     // shorter displays; any optional actions paginate below them.
@@ -2399,7 +2433,14 @@ void HomeActivity::render(RenderLock&&) {
                           std::bind(&HomeActivity::storeCoverBuffer, this),
                           hasAnyBookStats(currentBookStats) ? &currentBookStats : nullptr, currentBookProgressPercent);
 
-  const int menuStartY = homeTop + homeCoverTileHeight + metrics.homeMenuTopOffset;
+  int menuStartY = homeTop + homeCoverTileHeight + metrics.homeMenuTopOffset;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (showHomePokemonStrip) {
+    const int stripY = homeTop + homeCoverTileHeight + 2;
+    pokemon::drawPokemonHomeAccessory(renderer, pokemonHome_, Rect{safe.x, stripY, safe.width, kHomePokemonStripH});
+    menuStartY += kHomePokemonStripH + 4;
+  }
+#endif
   const int menuEndY = safe.y + safe.height;
   const int menuHeight = std::max(0, menuEndY - menuStartY);
 
@@ -2504,6 +2545,7 @@ void HomeActivity::onPokemonOpen() {
   if (activity)
     startActivityForResult(std::move(activity), [this](const ActivityResult&) {
       refreshPokemonLabel();
+      pokemonHome_ = PokemonHooks::homeSnapshot();
       requestUpdate();
     });
 }

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROVENANCE = (
-    "# Hand-authored iconic Pokemon Red/Blue route trainers (42 trainers across 14 main-path routes)."
+    "# Hand-authored iconic Pokemon Red/Blue route trainers (44 trainers across 14 main-path routes)."
 )
 HEADERS = ("id", "area_id", "trainer_class", "team")
 SPECIES_COUNT = 151

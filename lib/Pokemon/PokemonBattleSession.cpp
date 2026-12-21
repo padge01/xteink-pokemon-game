@@ -34,7 +34,7 @@ void recover(PokemonState& s) {
   s.gauntletRound = 0;
   healParty(s.party);
   // The cave is a separate Fly destination near Cerulean, outside the main path.
-  uint8_t town = s.map.area == MAP_CERULEAN_CAVE ? 8 : s.map.area;
+  uint8_t town = s.map.area == MAP_CERULEAN_CAVE ? MAP_CERULEAN_CITY : s.map.area;
   while (town && !kantoArea(town)->isTown) --town;
   bool arrived = false;
   flyToMapArea(s.map, town, s.battleProgress, arrived);
@@ -94,7 +94,7 @@ uint16_t victoryShare(uint8_t foeLevel, uint8_t fighterLevel, bool trainer, uint
   const auto raw = battleVictoryXp(foeLevel, fighterLevel);
   // Keep the trainer factor and split exact until the final rounding.
   const uint32_t denominator = 200U * participants;
-  return std::max<uint32_t>(1, (raw * 55U * (trainer ? 3U : 2U) + denominator / 2) / denominator);
+  return std::max<uint32_t>(1, (raw * 85U * (trainer ? 3U : 2U) + denominator / 2) / denominator);
 }
 
 uint8_t PokemonBattleSession::firstAble() const {
@@ -142,6 +142,7 @@ void PokemonBattleSession::sendOpponent() {
 
 void PokemonBattleSession::begin(BattleKind kind) {
   lastRewards_ = {};
+  lastGift_ = {};
   b.kind = kind;
   sendPlayer(firstAble());
   sendOpponent();
@@ -152,7 +153,7 @@ bool PokemonBattleSession::startWild(uint8_t slot, const RandomSource& rng) {
   if (!available() || s.gauntletRound || slot >= s.wildCount || !rng.below) return false;
   const auto wild = s.wild[slot];
   if (!speciesData(wild.speciesId) || !wild.level || wild.level > 100) return false;
-  b = {};
+  clearSavedBattle(b);
   b.foeCount = 1;
   b.wildGender = wild.gender;
   auto& member = b.team[0];
@@ -171,11 +172,21 @@ bool PokemonBattleSession::startWild(uint8_t slot, const RandomSource& rng) {
 bool PokemonBattleSession::startRoadTrainer(uint8_t slot) {
   if (!available() || s.gauntletRound || slot >= s.trainerCount) return false;
   const uint8_t trainerId = s.trainers[slot].trainerId;
-  b = {};
+  clearSavedBattle(b);
   b.trainerId = trainerId;
   b.foeCount = buildTrainerTeam(s.trainers[slot], b.team);
   if (!b.foeCount) return false;
   dismissRoadTrainer(s, slot);
+  begin(BattleKind::Road);
+  return true;
+}
+
+bool PokemonBattleSession::startSilphCo() {
+  if (!available() || !silphCoAvailable(s)) return false;
+  clearSavedBattle(b);
+  b.trainerId = SILPH_CO_TRAINER_ID;
+  b.foeCount = buildSilphCoTeam(b.team);
+  if (!b.foeCount) return false;
   begin(BattleKind::Road);
   return true;
 }
@@ -186,11 +197,12 @@ bool PokemonBattleSession::startLeague(uint8_t gym) {
   if (!available() || roster.empty() || !area) return false;
   if (gym <= GYM_TOWN_COUNT) {
     if (area->gymIndex != gym || s.gauntletRound) return false;
+    if (gym == 6 && s.battleProgress < 6 && silphCoAvailable(s)) return false;
     if (s.battleProgress < CHAMPION_GYM_INDEX && gym != s.battleProgress + 1) return false;
   } else if (s.map.area != MAP_INDIGO_PLATEAU || s.battleProgress < GYM_TOWN_COUNT ||
              gym != MAP_LEAGUE_GYM_INDEX + s.gauntletRound)
     return false;
-  b = {};
+  clearSavedBattle(b);
   b.gymIndex = gym;
   b.foeCount = roster.size();
   for (uint8_t i = 0; i < b.foeCount; ++i) {
@@ -239,45 +251,68 @@ void PokemonBattleSession::awardXp() {
     if (b.participants & (1U << i)) ++count;
   for (uint8_t i = 0; i < s.party.count; ++i) {
     if (!(b.participants & (1U << i))) continue;
-    auto& p = s.party.members[i];
+    const auto& p = s.party.members[i];
     grantPartyXp(s, i, victoryShare(b.opponent.level, p.level, b.kind != BattleKind::Wild, count));
   }
 }
 
-BattleStep PokemonBattleSession::finish(BattlePhase result, const BattleTurnResult& turn) {
+BattleStep PokemonBattleSession::finish(BattlePhase result, const BattleTurnResult& turn, const RandomSource* rng) {
   lastRewards_ = {};
+  lastGift_ = {};
   if (result == BattlePhase::Lost) recover(s);
   if (result == BattlePhase::Won && b.kind == BattleKind::Road) {
-    if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId < kantoTrainerCount()) {
-      s.defeatedTrainers |= (uint64_t{1} << b.trainerId);
+    if (b.trainerId == SILPH_CO_TRAINER_ID) {
+      s.defeatedTrainers |= (uint64_t{1} << SILPH_CO_TRAINER_ID);
+      const uint8_t id = static_cast<uint8_t>(BagItem::MasterBall);
+      const uint8_t before = s.bag.counts[id];
+      addToBag(s.bag, id, 1);
+      if (s.bag.counts[id] > before) lastRewards_[0] = {id, 1};
+    } else {
+      if (b.trainerId != REMATCH_TRAINER_ID && b.trainerId < kantoTrainerCount()) {
+        s.defeatedTrainers |= (uint64_t{1} << b.trainerId);
+      }
+      const uint8_t pick = b.trainerId != REMATCH_TRAINER_ID ? b.trainerId : b.team[0].speciesId;
+      awardRoadSupply(s.bag, s.battleProgress, pick, lastRewards_);
     }
-    const uint8_t pick = b.trainerId != REMATCH_TRAINER_ID ? b.trainerId : b.team[0].speciesId;
-    awardRoadSupply(s.bag, s.battleProgress, pick, lastRewards_);
   }
   if (result == BattlePhase::Won && b.kind == BattleKind::League) {
     s.battleProgress = std::max(s.battleProgress, b.gymIndex);
     awardSupplies(s.bag, b.gymIndex, lastRewards_);
+    // Pokemon Yellow gifts: Route 24 boy gives Charmander (Lv10) after Misty;
+    // Officer Jenny gives Squirtle (Lv10) in Vermilion after Lt. Surge.
+    const uint16_t postGymGift = b.gymIndex == 2 ? 4 : b.gymIndex == 3 ? 7 : 0;
+    if (postGymGift && rng) {
+      const auto claimed = grantGiftPokemon(s, postGymGift, 10, *rng);
+      if (claimed.speciesId) lastGift_ = {claimed.speciesId, claimed.level, claimed.joinedParty};
+    }
     if (b.gymIndex >= MAP_LEAGUE_GYM_INDEX) {
       s.gauntletRound = b.gymIndex == CHAMPION_GYM_INDEX ? 0 : s.gauntletRound + 1;
-    } else if (applyBankedStepsAfterGymWin(s.map, s.battleProgress).arrivedInTown)
-      healParty(s.party);
+      if (b.gymIndex == CHAMPION_GYM_INDEX) healParty(s.party);
+    } else {
+      const uint8_t areaBefore = s.map.area;
+      const bool wasCamping = s.map.camping;
+      if (applyBankedStepsAfterGymWin(s.map, s.battleProgress).arrivedInTown) healParty(s.party);
+      if (!wasCamping && s.map.area != areaBefore && mapAllowsRoadTrainers(s.map.area)) {
+        queueMilestoneTrainers(s, s.map.area, 0, s.map.steps);
+      }
+    }
   }
-  b = {};
+  clearSavedBattle(b);
   active = false;
   return {turn, result, true};
 }
 
-BattleStep PokemonBattleSession::afterTurn(const BattleTurnResult& turn) {
+BattleStep PokemonBattleSession::afterTurn(const BattleTurnResult& turn, const RandomSource& rng) {
   syncParty();
   if (b.kind == BattleKind::Wild && (escapeEvent(turn.player.event) || escapeEvent(turn.opponent.event)) &&
       b.player.currentHp && b.opponent.currentHp)
-    return finish(BattlePhase::Fled, turn);
+    return finish(BattlePhase::Fled, turn, &rng);
   // Recoil can faint the last fighter and the final foe together. Keep the XP,
   // then recover before advancing a roster or granting a badge.
   if (!b.opponent.currentHp) awardXp();
-  if (firstAble() == s.party.count) return finish(BattlePhase::Lost, turn);
+  if (firstAble() == s.party.count) return finish(BattlePhase::Lost, turn, &rng);
   if (!b.opponent.currentHp) {
-    if (++b.foeSlot == b.foeCount) return finish(BattlePhase::Won, turn);
+    if (++b.foeSlot == b.foeCount) return finish(BattlePhase::Won, turn, &rng);
     b.participants = b.player.currentHp ? 1U << b.playerSlot : 0;
     sendOpponent();
   }
@@ -302,7 +337,7 @@ BattleStep PokemonBattleSession::useMove(uint8_t slot, const RandomSource& rng) 
     else if (!usable(f, slot))
       return {};
   }
-  return afterTurn(stepBattle(b.player, b.opponent, slot, rng, b.kind == BattleKind::Wild));
+  return afterTurn(stepBattle(b.player, b.opponent, slot, rng, b.kind == BattleKind::Wild), rng);
 }
 
 BattleStep PokemonBattleSession::switchPokemon(uint8_t slot, const RandomSource& rng) {
@@ -312,25 +347,25 @@ BattleStep PokemonBattleSession::switchPokemon(uint8_t slot, const RandomSource&
   const bool forced = phase() == BattlePhase::MustSwitch;
   sendPlayer(slot);
   if (forced) return {{}, phase(), true};
-  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng));
+  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng), rng);
 }
 
 BattleStep PokemonBattleSession::useItem(BagItem item, uint8_t slot, const RandomSource& rng) {
   if (phase() != BattlePhase::AwaitingAction || slot >= s.party.count || !rng.below) return {};
   if (!applyMedicine(s, item, slot, slot == b.playerSlot ? &b.player : nullptr)) return {};
-  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng));
+  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng), rng);
 }
 
 BattleStep PokemonBattleSession::throwBall(BagItem item, const RandomSource& rng) {
   if (phase() != BattlePhase::AwaitingAction || b.kind != BattleKind::Wild || !rng.below || item < BagItem::PokeBall ||
-      item > BagItem::UltraBall || !s.bag[item])
+      item > BagItem::MasterBall || !s.bag[item])
     return {};
   const bool toParty = s.party.count < PARTY_SIZE;
   if (!toParty && s.box.count >= BOX_SIZE) return {};
   --s.bag[item];
   const auto ball = static_cast<BallKind>(static_cast<uint8_t>(item) - static_cast<uint8_t>(BagItem::PokeBall));
   auto& foe = b.opponent;
-  if (!attemptCatch(foe, ball, rng)) return afterTurn(stepOpponentOnlyTurn(b.player, foe, rng));
+  if (!attemptCatch(foe, ball, rng)) return afterTurn(stepOpponentOnlyTurn(b.player, foe, rng), rng);
   awardXp();
   auto& p = toParty ? s.party.members[s.party.count++] : s.box.members[s.box.count++];
   p = {};
@@ -339,13 +374,29 @@ BattleStep PokemonBattleSession::throwBall(BagItem item, const RandomSource& rng
   p.level = foe.level;
   p.totalXp = xpRequired(p.level);
   p.iv = foe.iv;
-  copyCondition(p, foe);
-  for (uint8_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
-    const auto id = b.team[0].moves[i];
-    if (!id) continue;
-    p.moves[i] = {id, foe.permanentPp(i)};
+  if (toParty) {
+    copyCondition(p, foe);
+    for (uint8_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+      const auto id = b.team[0].moves[i];
+      if (!id) continue;
+      p.moves[i] = {id, foe.permanentPp(i)};
+    }
+  } else {
+    // Authentic Gen 1 PC Box auto-heals HP, status, and PP on deposit.
+    p.hp = recordMaxHp(p);
+    p.status = Ailment::None;
+    p.statusTurns = 0;
+    for (uint8_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+      const auto id = b.team[0].moves[i];
+      if (const auto* data = moveData(id)) p.moves[i] = {id, data->pp};
+    }
   }
   markSpecies(s.caught, p.speciesId);
+  if (const auto* sp = speciesData(p.speciesId); sp && sp->acquisition == Acquisition::Legendary) {
+    for (uint8_t i = s.wildCount; i > 0; --i) {
+      if (s.wild[i - 1].speciesId == p.speciesId) dismissWildEncounter(s, i - 1);
+    }
+  }
   return finish(BattlePhase::Caught);
 }
 
@@ -353,7 +404,7 @@ BattleStep PokemonBattleSession::run(const RandomSource& rng) {
   if (phase() != BattlePhase::AwaitingAction || b.kind != BattleKind::Wild || !rng.below) return {};
   if (attemptRun(b.player, b.opponent, b.runAttempts, rng)) return finish(BattlePhase::Fled);
   ++b.runAttempts;
-  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng));
+  return afterTurn(stepOpponentOnlyTurn(b.player, b.opponent, rng), rng);
 }
 }  // namespace pokemon
 #endif

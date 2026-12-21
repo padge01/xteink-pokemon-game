@@ -38,7 +38,8 @@ TEST_F(PokemonSaveCodecTest, FullCollectionAndBattle) {
   ASSERT_TRUE(startNewGame(s, 7, rng, "Aqua"));
   ASSERT_TRUE(applyCreditedMinutes(s, 240, rng));
   while (s.party.count < PARTY_SIZE) s.party.members[s.party.count++] = s.party.members[0];
-  for (uint16_t id = 1; id <= BOX_SIZE; ++id) {
+  for (uint16_t i = 0; i < BOX_SIZE; ++i) {
+    const uint16_t id = 1 + (i % KANTO_SPECIES_COUNT);
     ASSERT_TRUE(createRecord(s.box.members[s.box.count++], id, 100, rng));
     markSpecies(s.caught, id);
     markSpecies(s.seen, id);
@@ -105,8 +106,8 @@ TEST_F(PokemonSaveCodecTest, DecodesLegacyV1PayloadAndRejectsFutureV3) {
   ASSERT_TRUE(decodeSave(v1.data(), v1.size(), *loaded, seed, header));
   EXPECT_EQ(loaded->defeatedTrainers, 0U);
   EXPECT_STREQ(loaded->party.members[0].nickname, "Ember");
-  // Reject future version 3.
-  data[4] = 3;
+  // Reject future version 4.
+  data[4] = 4;
   save::write32(data.data() + 14,
                 save::crc32(data.data() + SAVE_HEADER_BYTES, n - SAVE_HEADER_BYTES, save::crc32(data.data(), 14)));
   EXPECT_FALSE(decode(n));
@@ -168,6 +169,35 @@ TEST_F(PokemonSaveCodecTest, RejectsGauntletRoundAwayFromIndigoPlateau) {
   s.map.highestUnlockedArea = MAP_INDIGO_PLATEAU;
   s.map.area = MAP_INDIGO_PLATEAU;
   EXPECT_GT(encode(), 0U);
+}
+TEST_F(PokemonSaveCodecTest, MigratesV2MapStepsAndBankedStepsToV3) {
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 1, rng));
+  auto put16 = [&](size_t off, uint16_t v) {
+    data[off] = static_cast<uint8_t>(v & 0xffU);
+    data[off + 1] = static_cast<uint8_t>((v >> 8) & 0xffU);
+  };
+  // Encode a valid v3 save at Route 1 step 10, then rewrite header to v2 with old 50h step 80 (>45m limit).
+  s.map = {1, 1, 10, 0, false};
+  size_t n = encode();
+  ASSERT_GT(n, 0U);
+  // Payload offsets after 18-byte header: rng(4)+banked(4)+reading(4)+starter(2)+prog(1)+gauntlet(1)+area(1)+hi(1)=18
+  // -> steps at 18+18=36.
+  put16(4, 2);    // version = 2
+  put16(36, 80);  // steps = 80 (valid on old 90-min Route 1, invalid on 45-min v3 without migration)
+  save::write32(data.data() + 14, save::crc32(data.data() + 18, n - 18, save::crc32(data.data(), 14)));
+  ASSERT_TRUE(decode(n));
+  EXPECT_EQ(loaded->map.steps, 40U);
+
+  // Also check Pewter bankedSteps > 30 cap migrates cleanly (e.g. old 100 banked -> halved & clamped to 30).
+  s.map = {5, 5, 0, 10, false};
+  n = encode();
+  ASSERT_GT(n, 0U);
+  put16(4, 2);
+  put16(38, 100);  // bankedSteps at offset 38
+  save::write32(data.data() + 14, save::crc32(data.data() + 18, n - 18, save::crc32(data.data(), 14)));
+  ASSERT_TRUE(decode(n));
+  EXPECT_EQ(loaded->map.bankedSteps, 30U);
 }
 }  // namespace
 }  // namespace pokemon

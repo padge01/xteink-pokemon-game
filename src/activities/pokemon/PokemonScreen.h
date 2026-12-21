@@ -27,26 +27,47 @@ class PokemonScreen : public Activity {
   void level(int x, int y, int lv);
   void partyList(int slot, bool prompts = false);
   void profile(const PokemonRecord& p);
+  void recordStats(const PokemonRecord& p);
+  void drawMoveReplace(const PokemonRecord& p, const MoveData* incoming, bool allowSkip);
   void itemRow(int y, int id, bool active);
   void caughtMark(int x, int y);
   static const char* status(Ailment value);
   static const char* condition(const PokemonRecord& p);
-  static const char* typeName(PokemonType value);
   bool paused() const { return state.savedBattle.kind != BattleKind::None; }
 
  public:
+  static const char* typeName(PokemonType value);
   void onEnter() override;
   void loop() final;
   void render(RenderLock&&) final;
 };
 bool drawSleepCard(GfxRenderer& renderer, const PokemonState& state);
+void drawGiftScreen(const GfxRenderer& renderer, PokemonGbUi& ui, uint16_t speciesId, uint8_t level, bool joinedParty);
+void drawEvolvedScreen(const GfxRenderer& renderer, PokemonGbUi& ui, const char* oldName, uint16_t newSpeciesId,
+                       uint8_t level);
+void drawMoveInfo(PokemonGbUi& ui, int y, const MoveData& m);
+void drawBagItemDescription(const GfxRenderer& renderer, PokemonGbUi& ui, int top, uint8_t itemId);
 void upper(char* dest, size_t size, const char* name);
+void shortPlaceName(char* dest, size_t size, const char* raw);
 // The nickname as typed, or the species name in capitals.
 void displayName(char* dest, size_t size, const PokemonRecord& p);
 unsigned markedCount(const PokedexBits& bits);
 bool ready(const PokemonRecord& p, EvolutionItem item = EvolutionItem::None);
+bool readyAny(const PokemonState& state, uint8_t partySlot);
+inline bool knowsMove(const PokemonRecord& p, uint8_t moveId) {
+  for (const auto& m : p.moves) {
+    if (m.moveId == moveId) return true;
+  }
+  return false;
+}
+inline bool hasEmptyMoveSlot(const PokemonRecord& p) {
+  for (const auto& m : p.moves) {
+    if (!m.moveId) return true;
+  }
+  return false;
+}
 struct Inventory {
-  uint8_t ids[15]{};
+  uint8_t ids[16]{};
   int size = 0;
   void load(const PokemonBag& bag, bool field, bool wild);
 };

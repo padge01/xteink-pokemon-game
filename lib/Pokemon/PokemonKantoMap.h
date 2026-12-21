@@ -43,7 +43,10 @@ struct MapArtView {
   uint16_t height = 0;
 };
 
+constexpr uint8_t MAP_CERULEAN_CITY = 8;
+constexpr uint8_t MAP_VERMILION_CITY = 10;
 constexpr uint8_t MAP_ROCK_TUNNEL = 11;
+constexpr uint8_t MAP_SAFFRON_CITY = 19;
 constexpr uint8_t MAP_SEAFOAM_ISLANDS = 20;
 constexpr uint8_t MAP_VICTORY_ROAD = 24;
 constexpr uint8_t MAP_INDIGO_PLATEAU = 25;
@@ -74,6 +77,7 @@ TableView<MapWildEntry> kantoWildPool(uint8_t areaId);
 TableView<MapRoadSegment> kantoRoads();
 MapArtView kantoMapArt();
 bool kantoMapValid(const MapPosition& map, uint16_t battleProgress);
+uint16_t kantoGymBankCap(uint8_t areaId);
 bool mapAreaUnlocked(const MapPosition& map, uint8_t areaId, uint16_t battleProgress);
 
 // One step per reading minute. Arrive on the exact final minute of a route.

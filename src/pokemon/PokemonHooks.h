@@ -6,7 +6,19 @@
 
 namespace PokemonHooks {
 #if defined(CROSSINK_ENABLE_POKEMON)
+struct HomeSnapshot {
+  uint16_t speciesId = 0;
+  uint8_t level = 0;
+  uint8_t badges = 0;
+  uint8_t caught = 0;
+  uint16_t pendingCount = 0;
+  uint16_t steps = 0;
+  uint16_t stepsToNext = 0;
+  char displayName[36]{};
+  char areaName[28]{};
+};
 uint16_t pendingEventCount();
+HomeSnapshot homeSnapshot();
 // The reader owns the path. It is valid only for the duration of this call.
 void onReaderEnter(const char* path);
 void onReaderExit();

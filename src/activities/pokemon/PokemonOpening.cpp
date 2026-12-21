@@ -119,7 +119,7 @@ class PokemonNicknameActivity final : public Opening {
       : Opening("PokemonNickname", r, input, ui, 2), index(index) {}
   void choose() override {
     if (!selected) return saved(pokemonService().startNewGame(starters[index], ""));
-    auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_POKEMON_NICKNAME), "", 32);
+    auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_POKEMON_NICKNAME), "", 10);
     if (!keyboard) return outOfMemory(sizeof(KeyboardEntryActivity));
     startActivityForResult(std::move(keyboard), [this](const ActivityResult& result) {
       if (result.isCancelled) return;
@@ -243,6 +243,33 @@ class PokemonIntroActivity final : public Opening {
   }
 };
 
+class PokemonLegacyConfirmActivity final : public Opening {
+  LegacySavePreview preview;
+
+ public:
+  PokemonLegacyConfirmActivity(GfxRenderer& r, MappedInputManager& input, PokemonGbUi& ui,
+                               const LegacySavePreview& preview)
+      : Opening("PokemonLegacyConfirm", r, input, ui, 2), preview(preview) {}
+  void choose() override {
+    if (selected)
+      finish();
+    else
+      saved(pokemonService().importLegacySave(preview.sequence));
+  }
+  void paint() override {
+    ui.header(tr(STR_POKEMON_LEGACY));
+    ui.art.front(renderer, preview.leadSpeciesId, Rect{0, 108, ui.w, 224}, 4);
+    ui.center(366, tr(STR_POKEMON_LEGACY_NOTE));
+    ui.center(404, tr(STR_POKEMON_LEGACY_NOTE2));
+    ui.center(442, tr(STR_POKEMON_LEGACY_NOTE3));
+    const int y = ui.dialogue(160, nullptr, false);
+    ui.cursor(48, y + 41 + 61 * selected);
+    ui.text(80, y + 41, tr(STR_POKEMON_IMPORT));
+    ui.text(80, y + 102, tr(STR_POKEMON_BACK));
+    ui.footer(tr(STR_SELECT), true);
+  }
+};
+
 class PokemonLegacyImportActivity final : public Opening {
   LegacySavePreview preview;
   LegacySaveStatus status;
@@ -255,7 +282,7 @@ class PokemonLegacyImportActivity final : public Opening {
     if (selected)
       open<PokemonIntroActivity>();
     else
-      saved(pokemonService().importLegacySave(preview.sequence));
+      open<PokemonLegacyConfirmActivity>(preview);
   }
   void paint() override {
     ui.header(tr(STR_POKEMON_LEGACY));
@@ -269,14 +296,12 @@ class PokemonLegacyImportActivity final : public Opening {
     const unsigned long minutes = preview.lifetimeMinutes;
     snprintf(line, sizeof(line), tr(STR_POKEMON_SAVE_INFO_FORMAT), preview.caughtCount, minutes / 60, minutes % 60);
     ui.center(464, line);
-    const int y = ui.h - 308;
-    ui.box(Rect{16, y, ui.w - 32, 144});
-    ui.cursor(48, y + 36 + 56 * selected);
-    ui.text(80, y + 36, tr(STR_POKEMON_CONTINUE));
-    ui.text(80, y + 92, tr(STR_POKEMON_NEW));
-    ui.text(ui.w / 2, y + 162, tr(STR_POKEMON_LEGACY_NOTE), 2, Align::Center, ui.w - 32);
-    ui.text(ui.w / 2, y + 188, tr(STR_POKEMON_LEGACY_NOTE2), 2, Align::Center, ui.w - 32);
-    ui.text(ui.w / 2, y + 214,
+    const int y = ui.h - 292;
+    ui.box(Rect{16, y, ui.w - 32, 160});
+    ui.cursor(48, y + 41 + 61 * selected);
+    ui.text(80, y + 41, tr(STR_POKEMON_CONTINUE));
+    ui.text(80, y + 102, tr(STR_POKEMON_NEW));
+    ui.text(ui.w / 2, y + 189,
             status == LegacySaveStatus::OlderSnapshotOnly ? tr(STR_POKEMON_LEGACY_OLDER) : tr(STR_POKEMON_SAFE), 2,
             Align::Center, ui.w - 32);
     ui.footer(tr(STR_SELECT), true);

@@ -23,12 +23,16 @@ class PokemonStore {
   static uint8_t activeSlot();
   static bool setActiveSlot(uint8_t slot);
   static bool peekSlot(uint8_t slot, SaveSlotSummary& out);
+  static void loadRecap(uint8_t slot, uint32_t& minutes, uint32_t& xp);
+  static void saveRecap(uint8_t slot, uint32_t minutes, uint32_t xp);
+  static void clearRecap();
   bool load(PokemonState& state, uint32_t& rng);
   bool save(const PokemonState& state, uint32_t rng);
   LegacySaveStatus inspectLegacySave(LegacySavePreview& preview) const;
   bool peekLegacySave(LegacySavePreview& preview) const;
   bool importLegacySave(PokemonState& state, RandomSource& rng, uint32_t expectedSequence = 0) const;
   uint32_t generation() const { return slots_[active_].generation; }
+  uint8_t slotIndex() const { return slotIndex_; }
 
  private:
   SaveHeader slots_[2]{};

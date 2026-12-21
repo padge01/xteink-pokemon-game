@@ -1,75 +1,56 @@
-# Pokémon on your X3 or X4
+# Player Guide
 
-Read books to travel across Kanto. Reading time moves you along the map, gives your party XP and brings wild Pokémon, trainers and supplies. You play the battles when you want to. Nothing expires if you skip a day.
+Xteink Pokémon Game stays out of the way while you read. You read your books normally, and your real reading time moves you across Kanto and levels your team. Nothing expires if you put the reader down for a few days.
 
-You need an Xteink X3 or X4 running CrossInk, plus two release files:
+## Starting out
 
-- `firmware-x3-x4.bin`
-- `pokemon-sd-pack-v1.zip`
+Open **Pokémon** from the Home screen. Pick Bulbasaur, Charmander, Squirtle, or Pikachu in Oak's Lab.
 
-`SHA256SUMS.txt` lists the checksum for each file.
+If you played v0.1 before, choose **CONTINUE (v0.1 SAVE)** instead to bring over your Pokémon, nicknames, XP, Pokédex, evolution stones, and reading time. Your old v0.1 files are never modified.
 
-## Install
+## Reading & exploring Kanto
 
-1. Turn the reader off, remove the SD card and put it in your computer. Back up the hidden `.crosspoint` folder. It holds your saves and reading progress.
-2. Extract `pokemon-sd-pack-v1.zip` to the top level of the card. Check that `/pokemon/ui/font.bmp` exists. If you see `/pokemon/pokemon/`, move the inner folder up one level.
-3. Copy `firmware-x3-x4.bin` to the card, put the card back and turn the reader on.
-4. Go to **Settings > System > SD Card Firmware Update**, choose the file and confirm. Leave the reader on until it finishes.
-5. Open **Pokémon** from Home.
+Go back to reading any EPUB, TXT, or XTC book like normal.
 
-The same firmware works on the X3 and the X4. Don't use it on the X4 Pro or X4 Classic. If an update goes wrong, see [recovery](../user-guide.md#7-troubleshooting-issues--escaping-bootloop) and [USB installation](../installation.md).
+- Only active reading counts. Turning pages keeps your session active; leaving a book open idle stops counting after a few minutes.
+- Active reading walks you along your current route toward the next town. Reaching the Indigo Plateau from Pallet Town takes roughly a few books of reading.
+- Reading gives your party XP and lines up wild Pokémon, route trainers, Poké Balls, medicine, and evolution items.
+- Your Home dashboard shows your partner and a small badge when encounters or trainers are waiting, so you can jump in whenever you want a break.
 
-If you see “Copy /pokemon to SD card.”, the pack is missing or in the wrong folder.
+## Towns, routes, and Gyms
 
-## Coming from v0.1
+Your menu changes depending on where you are:
 
-The game finds your v0.1 save the first time you open it. Choose **CONTINUE (v0.1 SAVE)** to bring over your Pokémon, nicknames, XP, Pokédex, evolution stones and reading time. Imported teams start in Pallet Town with fresh supplies; high-level teams will breeze through the early Gyms.
+- On a route, you can fight waiting wild Pokémon and trainers, or pick **STAY ON ROUTE** if you want to keep hunting before moving on.
+- In a town, you can heal at the **Pokémon Center**, open your **PC Box**, claim one-time gift Pokémon (just like Pokémon Yellow), and challenge the local **Gym** (plus **Silph Co.** in Saffron City for the Master Ball, and the **Pokémon League** at Indigo Plateau).
+- Open **TOWN MAP** anytime to check Kanto, see what spawns on each route, or Fly back to earlier areas (and Cerulean Cave after becoming Champion).
 
-The old save files are only read, never changed. To go back, reinstall v0.1 and it opens the old save. Progress made in the new version doesn't transfer back. If you choose **NEW GAME**, the new save takes over and the import is no longer offered.
+## Catching & evolving all 151
 
-## Reading credit
+Keep up to 6 Pokémon in your Party and up to 240 in the PC Box. Open any Pokémon to view its stats and moves, evolve it, rename it, teach TMs, or relearn earlier moves.
 
-- Turn a page in an EPUB, TXT or XTC book to start the clock. Each turn counts up to five minutes, so a book left open stops earning.
-- Every minute is one step on the map. Every two minutes give each party member 1 XP.
-- Wild Pokémon are checked every 10 minutes (50% chance, guaranteed by 30 minutes).
-- On routes, 42 classic Red/Blue trainers appear every 30 minutes in order. Skipping a trainer keeps them undefeated so you can meet them again later; beating one permanently marks them defeated and drops a supply item. After becoming Champion, cleared routes and Cerulean Cave spawn repeatable Lv55–75 rematches.
-- Supplies are checked every 30 minutes (50% Ball, 40% Medicine including **Revive** and **Full Heal**). Evolution stones roll every 60 minutes with pity protection. Balls and medicine scale up at 3, 6 and 8 badges. Beating a Gym Leader, League member or route trainer also pays supplies.
-- Reading before you choose a starter still counts.
+You can finish the Pokédex completely solo:
 
-Progress saves when you leave the book or the reader sleeps.
-
-## Playing (Town vs Route)
-
-The Hub changes naturally depending on whether you are in a town or on a route:
-
-| Context | Rows |
-| --- | --- |
-| **In a town** | **<TOWN> GYM** (or **POKéMON LEAGUE** at Indigo Plateau) when ready to challenge or rematch, **POKéMON CENTER** only when your party needs healing, **PC BOX**, and any waiting wild Pokémon. |
-| **On a route** | Waiting **WILD POKéMON** and **TRAINER** encounters, plus **STAY ON ROUTE** / **WALK TO <NEXT>**. |
-| **Always available** | **TOWN MAP** (inspect Kanto & Fly), **POKéMON** (party, stats, moves, evolve), **POKéDEX** (`XX/151`), **ITEM** (Balls, Medicine incl. Revive & Full Heal, Stones), **TRAINER CARD** (2×4 Kanto Badges, reading time, trainer count, zero spoilers), and **OPTIONS** (Sleep Card, 3 Save Slots, and PC Box shortcut on routes). |
-
-A catch joins your party, or goes to the PC when the party is full. The PC holds 151. If both are full you can't throw a ball until you release one. Releasing is permanent, but your Pokédex keeps the entry.
-
-## Save files & manual SD backup
-
-All saves live in the hidden `.crosspoint` folder on your SD card:
-
-- Active slot marker: `/.crosspoint/pokemon-slot` (`0`, `1`, or `2`)
-- **Slot 1**: `/.crosspoint/pokemon-save-a.bin` & `/.crosspoint/pokemon-save-b.bin` (also seamlessly upgrades existing `PKSV` v1 saves)
-- **Slot 2**: `/.crosspoint/pokemon-save2-a.bin` & `/.crosspoint/pokemon-save2-b.bin`
-- **Slot 3**: `/.crosspoint/pokemon-save3-a.bin` & `/.crosspoint/pokemon-save3-b.bin`
-- **Sleep Card flag**: `/.crosspoint/pokemon-sleep`
-- **Legacy v0.1 (read-only)**: `/.crosspoint/pokemon-a.bin` & `/.crosspoint/pokemon-b.bin`
+- Bulbasaur, Charmander, and Squirtle can all be claimed as one-time gifts along your journey.
+- Trade evolutions work with **Link Cables** found while reading.
+- All 5 Legendaries (Zapdos, Articuno, Moltres, Mewtwo, and Mew) are catchable in-game.
+- Reusable TMs unlock in your **TM Case** as you earn Gym Badges.
 
 ## Controls
 
-The X3 and X4 use the same buttons. The labels at the bottom of the screen follow your front button mapping.
+Button labels at the bottom of the screen follow your reader's button layout.
 
-| Button | Action |
+| Button | What it does |
 | --- | --- |
-| **Back** | Go back. In battle, pause and save. |
-| **Select** | Choose the marked row. |
-| **Prev**, **Next** | Move one row. On a Pokédex card, go to another caught species. |
-| Side buttons | Same as Prev and Next. In the Pokédex list and PC Box, jump a page. |
+| **Back** | Go back (in battle, pauses and saves your spot) |
+| **Select** | Confirm the highlighted choice |
+| **Prev / Next** | Move up and down, or flip between caught Pokédex entries |
+| **Side buttons** | Same as Prev / Next (jumps a full page in Pokédex and PC Box) |
 
-For how it's built, the save format and hardware checks, see the [architecture notes](architecture.md).
+## Options & saves
+
+Open **OPTIONS** inside Pokémon to toggle the optional **Sleep Card** or switch between 3 save slots.
+
+All saves live inside the hidden `.crosspoint/` folder on your microSD card (`pokemon-save-a.bin` and `pokemon-save-b.bin`, plus slots 2 and 3). Copy `.crosspoint/` to a computer anytime for a manual backup.
+
+For technical notes, see [architecture.md](./architecture.md) and [file-formats.md](../file-formats.md).

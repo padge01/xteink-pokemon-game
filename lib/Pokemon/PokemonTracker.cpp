@@ -7,6 +7,7 @@ namespace pokemon {
 void PokemonTracker::beginSession(uint32_t nowMs) {
   if (open_) return;
   lastMs_ = nowMs;
+  remainingMs_ = INITIAL_WINDOW_MS;
   open_ = true;
 }
 

@@ -4,6 +4,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <PokemonGame.h>
+#include <PokemonTrainers.h>
 
 namespace pokemon {
 RandomSource PokemonService::random() {
@@ -17,7 +18,7 @@ RandomSource PokemonService::random() {
 
 bool PokemonService::ensureLoaded() {
   if (!state_) {
-    // 9,820 bytes on C3. Allocate once, outside reader polling and page turns.
+    // Heap-allocated once, outside reader polling and page turns.
     auto candidate = makeUniqueNoThrow<PokemonState>();
     if (!candidate) {
       LOG_ERR("PKMN", "Cannot allocate %zu state bytes", sizeof(PokemonState));
@@ -26,9 +27,22 @@ bool PokemonService::ensureLoaded() {
     if (!store_.load(*candidate, rngState_)) return false;
     state_ = std::move(candidate);
     battle_.emplace(*state_);
+    if (!recentMinutes_) {
+      PokemonStore::loadRecap(store_.slotIndex(), recentMinutes_, recentXp_);
+      savedRecapMinutes_ = recentMinutes_;
+    }
   }
   if (unapplied_) credit(0);
   return !unapplied_;
+}
+
+void PokemonService::clearReadingRecap() {
+  recentMinutes_ = 0;
+  recentXp_ = 0;
+  if (savedRecapMinutes_ > 0) {
+    savedRecapMinutes_ = 0;
+    PokemonStore::clearRecap();
+  }
 }
 
 void PokemonService::credit(uint8_t minutes) {
@@ -38,19 +52,19 @@ void PokemonService::credit(uint8_t minutes) {
   }
   unapplied_ += minutes;
   if (!unapplied_ || !state_) return;
-  const bool active = state_->starterSpeciesId != 0;
+  if (!state_->starterSpeciesId) {
+    unapplied_ = 0;
+    return;
+  }
   const uint32_t beforeReadingMinutes = state_->readingMinutes;
   if (!applyCreditedMinutes(*state_, unapplied_, random())) {
     LOG_ERR("PKMN", "Cannot apply reading credit");
     return;
   }
-  if (active) {
-    const uint32_t appliedMinutes = state_->readingMinutes - beforeReadingMinutes;
-    const uint32_t gainedXp =
-        (state_->readingMinutes / READING_MINUTES_PER_XP) - (beforeReadingMinutes / READING_MINUTES_PER_XP);
-    recentMinutes_ = appliedMinutes > UINT32_MAX - recentMinutes_ ? UINT32_MAX : recentMinutes_ + appliedMinutes;
-    recentXp_ = gainedXp > UINT32_MAX - recentXp_ ? UINT32_MAX : recentXp_ + gainedXp;
-  }
+  const uint32_t appliedMinutes = state_->readingMinutes - beforeReadingMinutes;
+  const uint32_t gainedXp = cumulativeReadingXp(state_->readingMinutes) - cumulativeReadingXp(beforeReadingMinutes);
+  recentMinutes_ = appliedMinutes > UINT32_MAX - recentMinutes_ ? UINT32_MAX : recentMinutes_ + appliedMinutes;
+  recentXp_ = gainedXp > UINT32_MAX - recentXp_ ? UINT32_MAX : recentXp_ + gainedXp;
   unapplied_ = 0;
   dirty_ = true;
 }
@@ -74,6 +88,10 @@ bool PokemonService::onBeforeSleep(uint32_t now) { return onReaderExit(now); }
 bool PokemonService::flush() {
   if (!dirty()) return true;
   if (!ensureLoaded() || !store_.save(*state_, rngState_)) return false;
+  if (recentMinutes_ > 0 && recentMinutes_ != savedRecapMinutes_) {
+    PokemonStore::saveRecap(store_.slotIndex(), recentMinutes_, recentXp_);
+    savedRecapMinutes_ = recentMinutes_;
+  }
   dirty_ = false;
   importing_ = false;
   return true;
@@ -104,6 +122,8 @@ bool PokemonService::switchSlot(uint8_t slot) {
   unapplied_ = 0;
   recentMinutes_ = 0;
   recentXp_ = 0;
+  PokemonStore::loadRecap(slot, recentMinutes_, recentXp_);
+  savedRecapMinutes_ = recentMinutes_;
   dirty_ = false;
   importing_ = false;
   return true;
@@ -127,13 +147,11 @@ bool PokemonService::peekLegacySave(LegacySavePreview& preview) {
 bool PokemonService::importLegacySave(uint32_t expectedSequence) {
   if (importing_) return flush();
   if (!ensureLoaded() || state_->starterSpeciesId) return false;
-  // Keep the live pre-starter bank intact if validation or conversion fails.
   auto rng = random();
-  const auto bank = state_->bankedMinutes;
   if (!store_.importLegacySave(*state_, rng, expectedSequence)) return false;
   battle_.emplace(*state_);
   importing_ = dirty_ = true;
-  unapplied_ = bank;
+  unapplied_ = 0;
   return flush();
 }
 bool PokemonService::startNewGame(uint16_t starter, const char* nickname) {
@@ -156,6 +174,17 @@ uint16_t PokemonService::pendingEventCount() {
       }
     }
   }
+  if (s.savedBattle.kind == BattleKind::None) {
+    const auto* area = kantoArea(s.map.area);
+    if (area && area->isTown) {
+      const bool blockedByGym =
+          area->gymIndex > 0 && area->gymIndex <= GYM_TOWN_COUNT && s.battleProgress < area->gymIndex;
+      const bool leagueReady = area->gymIndex == MAP_LEAGUE_GYM_INDEX && s.battleProgress >= GYM_TOWN_COUNT &&
+                               s.battleProgress < CHAMPION_GYM_INDEX;
+      if (silphCoAvailable(s) || blockedByGym || leagueReady) ++count;
+      if (availableTownGift(s).speciesId != 0) ++count;
+    }
+  }
   if (s.savedBattle.kind != BattleKind::None) return count ? count : 1;
   return count;
 }
@@ -163,7 +192,7 @@ bool PokemonService::changed(bool accepted) {
   dirty_ |= accepted;
   return accepted;
 }
-BattleStep PokemonService::changed(BattleStep step) {
+BattleStep PokemonService::changed(const BattleStep& step) {
   changed(step.accepted);
   return step;
 }
@@ -171,12 +200,14 @@ bool PokemonService::startWild(uint8_t slot) { return ensureLoaded() && changed(
 bool PokemonService::startRoadTrainer(uint8_t slot) {
   return ensureLoaded() && changed(battle_->startRoadTrainer(slot));
 }
+bool PokemonService::startSilphCo() { return ensureLoaded() && changed(battle_->startSilphCo()); }
 bool PokemonService::startLeague(uint8_t gym) { return ensureLoaded() && changed(battle_->startLeague(gym)); }
 BattlePhase PokemonService::battlePhase() const { return battle_ ? battle_->phase() : BattlePhase::Inactive; }
 const std::array<BattleReward, 3>& PokemonService::lastRewards() const {
   static constexpr std::array<BattleReward, 3> empty{};
   return battle_ ? battle_->lastRewards() : empty;
 }
+BattleGift PokemonService::lastGift() const { return battle_ ? battle_->lastGift() : BattleGift{}; }
 BattleStep PokemonService::useMove(uint8_t slot) {
   return battle_ ? changed(battle_->useMove(slot, random())) : BattleStep{};
 }
@@ -198,6 +229,12 @@ bool PokemonService::forfeitBattle() {
   return true;
 }
 bool PokemonService::restInTown() { return ensureLoaded() && changed(pokemon::restInTown(*state_)); }
+GiftClaimResult PokemonService::claimTownGift() {
+  if (!ensureLoaded()) return {};
+  const auto res = pokemon::claimTownGift(*state_, random());
+  if (res.speciesId) dirty_ = true;
+  return res;
+}
 bool PokemonService::flyToArea(uint8_t area) { return ensureLoaded() && changed(pokemon::flyToArea(*state_, area)); }
 bool PokemonService::toggleCamp() { return ensureLoaded() && changed(pokemon::toggleCamp(*state_)); }
 bool PokemonService::setLead(uint8_t slot) { return ensureLoaded() && changed(pokemon::setLead(*state_, slot)); }
@@ -217,6 +254,18 @@ bool PokemonService::evolvePokemon(uint8_t slot, EvolutionItem item) {
 }
 bool PokemonService::resolveMove(uint8_t slot, uint8_t replace) {
   return ensureLoaded() && changed(pokemon::resolveMove(*state_, slot, replace));
+}
+bool PokemonService::renamePokemon(uint8_t slot, const char* nickname) {
+  return ensureLoaded() && changed(pokemon::renamePokemon(*state_, slot, nickname));
+}
+bool PokemonService::renameBoxPokemon(uint8_t boxSlot, const char* nickname) {
+  return ensureLoaded() && changed(pokemon::renameBoxPokemon(*state_, boxSlot, nickname));
+}
+bool PokemonService::relearnMove(uint8_t slot, uint8_t moveId, uint8_t replaceSlot) {
+  return ensureLoaded() && changed(pokemon::relearnMove(*state_, slot, moveId, replaceSlot));
+}
+bool PokemonService::teachTm(uint8_t slot, uint8_t tmIndex, uint8_t replaceSlot) {
+  return ensureLoaded() && changed(pokemon::teachTm(*state_, slot, tmIndex, replaceSlot));
 }
 bool PokemonService::dismissWildEncounter(uint8_t slot) {
   return ensureLoaded() && changed(pokemon::dismissWildEncounter(*state_, slot));

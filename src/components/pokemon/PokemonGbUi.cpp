@@ -13,10 +13,20 @@
 
 namespace pokemon {
 namespace {
+constexpr int GLYPH_FEMALE = 100;
+constexpr int GLYPH_MALE = 101;
+static const uint8_t EXTRA_GLYPHS[2][8] = {
+    // ♀ (U+2640) — 7x7 classic 1-bit pixel symbol inside 8x8 tile
+    {0x38, 0x44, 0x44, 0x38, 0x10, 0x7C, 0x10, 0x00},
+    // ♂ (U+2642) — 7x7 classic 1-bit pixel symbol inside 8x8 tile
+    {0x1E, 0x06, 0x0A, 0x70, 0x88, 0x88, 0x70, 0x00},
+};
+
 int glyph(uint32_t c) {
   if (c >= 32 && c <= 126) return c - 32;
   switch (c) {
     case U'é':
+    case U'É':
       return 95;
     case U'▶':
       return 96;
@@ -26,6 +36,16 @@ int glyph(uint32_t c) {
       return 98;
     case U'→':
       return 99;
+    case U'♀':
+      return GLYPH_FEMALE;
+    case U'♂':
+      return GLYPH_MALE;
+    case U'’':
+    case U'‘':
+      return '\'' - 32;
+    case U'–':
+    case U'—':
+      return '-' - 32;
     default:
       return -1;
   }
@@ -62,10 +82,12 @@ void PokemonGbUi::text(int x, int y, const char* value, int scale, Align align, 
       bitmap = false;
       break;
     }
-    bool blank = true;
-    for (int j = 0; j < 8; ++j)
-      if (glyphs[(i / 16 * 8 + j) * 16 + i % 16]) blank = false;
-    if (blank && i) bitmap = false;
+    if (i < GLYPH_FEMALE) {
+      bool blank = true;
+      for (int j = 0; j < 8; ++j)
+        if (glyphs[(i / 16 * 8 + j) * 16 + i % 16]) blank = false;
+      if (blank && i) bitmap = false;
+    }
     ++cells;
     if (!i) ++spaces;
   }
@@ -102,7 +124,11 @@ void PokemonGbUi::text(int x, int y, const char* value, int scale, Align align, 
   p = start;
   while (*p) {
     const int i = glyph(utf8NextCodepoint(&p));
-    tile(x, y, glyphs + i / 16 * 128 + i % 16, 16, scale, black);
+    if (i >= GLYPH_FEMALE) {
+      tile(x, y, EXTRA_GLYPHS[i - GLYPH_FEMALE], 1, scale, black);
+    } else {
+      tile(x, y, glyphs + i / 16 * 128 + i % 16, 16, scale, black);
+    }
     x += 8 * scale - (i ? 0 : squeeze);
   }
 }
@@ -133,7 +159,11 @@ void PokemonGbUi::textTight(int x, int y, const char* value, int scale, Align al
   p = start;
   while (*p) {
     const int i = glyph(utf8NextCodepoint(&p));
-    tile(dx, y, glyphs + i / 16 * 128 + i % 16, 16, scale, true);
+    if (i >= GLYPH_FEMALE) {
+      tile(dx, y, EXTRA_GLYPHS[i - GLYPH_FEMALE], 1, scale, true);
+    } else {
+      tile(dx, y, glyphs + i / 16 * 128 + i % 16, 16, scale, true);
+    }
     dx += adv;
   }
 }
