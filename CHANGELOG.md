@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- Nidoran♀ and Nidoran♂ now render crisp `♀` (`U+2640`) and `♂` (`U+2642`) gender symbols in the built-in Inter UI fonts instead of replacement `?` diamonds, and curly apostrophes (`U+2019`, e.g. in `Farfetch’d`) cleanly fall back to `'` on custom fonts that omit them.
+
 ## [0.1.1] - 2026-09-02
 
 ### Added

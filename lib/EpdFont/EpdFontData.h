@@ -219,13 +219,17 @@ namespace syntheticGlyph {
 
 constexpr uint32_t FULL_BLOCK = 0x2588;
 constexpr uint32_t BLACK_SQUARE = 0x25A0;
+constexpr uint32_t FEMALE_SIGN = 0x2640;
+constexpr uint32_t MALE_SIGN = 0x2642;
 constexpr uint32_t GREEK_CAPITAL_GAMMA = 0x0393;
 constexpr uint32_t GREEK_SMALL_EPSILON = 0x03B5;
 constexpr uint32_t GREEK_SMALL_OMEGA = 0x03C9;
 constexpr uint32_t MODIFIER_LETTER_TURNED_COMMA = 0x02BB;
 constexpr uint32_t LEFT_SINGLE_QUOTATION_MARK = 0x2018;
+constexpr uint32_t RIGHT_SINGLE_QUOTATION_MARK = 0x2019;
 
 constexpr bool isSolid(uint32_t cp) { return cp == FULL_BLOCK || cp == BLACK_SQUARE; }
+constexpr bool isGenderFallback(uint32_t cp) { return cp == FEMALE_SIGN || cp == MALE_SIGN; }
 constexpr bool isGreekFallback(uint32_t cp) {
   return cp == GREEK_CAPITAL_GAMMA || cp == GREEK_SMALL_EPSILON || cp == GREEK_SMALL_OMEGA;
 }
@@ -235,7 +239,9 @@ constexpr bool isSpaceFallback(uint32_t cp) {
          (cp >= 0x2060 && cp <= 0x2063) || cp == 0x205F || cp == 0x3000;
 }
 constexpr uint32_t aliasCodepoint(uint32_t cp) {
-  return cp == MODIFIER_LETTER_TURNED_COMMA ? LEFT_SINGLE_QUOTATION_MARK : cp;
+  if (cp == MODIFIER_LETTER_TURNED_COMMA) return LEFT_SINGLE_QUOTATION_MARK;
+  if (cp == RIGHT_SINGLE_QUOTATION_MARK) return '\'';
+  return cp;
 }
 
 inline uint16_t solidAdvanceX(const EpdFontData* data, const EpdGlyph* emGlyph) {
@@ -344,6 +350,111 @@ inline int greekTop(const EpdFontData* data, uint32_t cp, int height) {
   const int ascender = data && data->ascender > 0 ? data->ascender : height;
   if (cp == GREEK_CAPITAL_GAMMA || ascender <= height) return height;
   return height + (ascender - height) / 2;
+}
+
+inline int genderStroke(int height) { return height >= 14 ? 2 : 1; }
+
+inline int genderHeight(const EpdFontData* data, const EpdGlyph* emGlyph) {
+  int height = 0;
+  if (emGlyph && emGlyph->top > 0) {
+    height = emGlyph->top;
+  } else {
+    const int ascender = data && data->ascender > 0 ? data->ascender : 8;
+    height = (ascender * 4 + 2) / 5;
+  }
+  return height >= 5 ? height : 5;
+}
+
+inline int genderWidth(uint32_t cp, int height) {
+  if (cp == FEMALE_SIGN) {
+    const int stroke = genderStroke(height);
+    int d = (height * 60 + 50) / 100;
+    if (d < 5) d = 5;
+    if ((d & 1) != (stroke & 1)) d += 1;
+    return d;
+  }
+  return height >= 5 ? height : 5;
+}
+
+inline int genderLeft(int height) {
+  if (height >= 18) return 3;
+  if (height >= 10) return 2;
+  return 1;
+}
+
+inline uint16_t genderAdvanceX(const EpdFontData* data, const EpdGlyph* emGlyph, uint32_t cp) {
+  const int height = genderHeight(data, emGlyph);
+  const int width = genderWidth(cp, height);
+  const int left = genderLeft(height);
+  const int rightPad = height >= 14 ? 2 : 1;
+  return static_cast<uint16_t>(fp4::fromPixel(left + width + rightPad));
+}
+
+inline int genderTop(const EpdFontData* data, int height) {
+  const int ascender = data && data->ascender > 0 ? data->ascender : height;
+  return height <= ascender ? height : ascender;
+}
+
+inline bool genderPixel(uint32_t cp, int gx, int gy, int w, int h) {
+  if (gx < 0 || gy < 0 || gx >= w || gy >= h || w <= 0 || h <= 0) return false;
+  const int s = genderStroke(h);
+  if (cp == FEMALE_SIGN) {
+    const int d = w;
+    const int cx2 = w - 1;
+    const int cy2 = d - 1;
+    const int rOut2 = d;
+    const int rIn2 = d - 2 * s > 2 ? d - 2 * s : 2;
+    const int dx2 = 2 * gx - cx2;
+    const int dy2 = 2 * gy - cy2;
+    const int dist2 = dx2 * dx2 + dy2 * dy2;
+    const bool inOuter = dist2 <= (rOut2 * rOut2) - (d >= 10 ? 2 : 0);
+    const bool inInner = dist2 < (rIn2 * rIn2) - (rIn2 >= 6 ? 2 : 0);
+    if (inOuter && !inInner) return true;
+
+    const int stemL = (w - s) / 2;
+    const int stemR = stemL + s - 1;
+    if (gy >= d - s && gx >= stemL && gx <= stemR) return true;
+
+    const int stemH = h - d;
+    const int crossY = d + (stemH - s) / 2;
+    int crossW = (w * 78 + 50) / 100;
+    if (crossW < s + 4) crossW = s + 4;
+    if ((crossW & 1) != (w & 1)) crossW -= 1;
+    if (crossW > w) crossW = w;
+    const int crossL = (w - crossW) / 2;
+    const int crossR = crossL + crossW - 1;
+    return gy >= crossY && gy < crossY + s && gx >= crossL && gx <= crossR;
+  }
+
+  if (cp == MALE_SIGN) {
+    int d = (h * 62 + 50) / 100;
+    if (d < 5) d = 5;
+    const int cx2 = d - 1;
+    const int cy2 = 2 * (h - 1) - (d - 1);
+    const int rOut2 = d;
+    const int rIn2 = d - 2 * s > 2 ? d - 2 * s : 2;
+    const int dx2 = 2 * gx - cx2;
+    const int dy2 = 2 * gy - cy2;
+    const int dist2 = dx2 * dx2 + dy2 * dy2;
+    const bool inOuter = dist2 <= (rOut2 * rOut2) - (d >= 10 ? 2 : 0);
+    const bool inInner = dist2 < (rIn2 * rIn2) - (rIn2 >= 6 ? 2 : 0);
+    if (inOuter && !inInner) return true;
+
+    if (!inInner && (2 * gx >= cx2) && (2 * gy <= cy2)) {
+      const int diag = gx + gy;
+      if ((s == 1 && diag == h - 1) || (s >= 2 && (diag == h - 1 || diag == h - 2))) {
+        return true;
+      }
+    }
+
+    int arrowLen = (h * 38 + 50) / 100;
+    if (arrowLen < 4) arrowLen = 4;
+    if (arrowLen > w) arrowLen = w;
+    if (gy < s && gx >= w - arrowLen) return true;
+    if (gx >= w - s && gy < arrowLen) return true;
+  }
+
+  return false;
 }
 
 }  // namespace syntheticGlyph

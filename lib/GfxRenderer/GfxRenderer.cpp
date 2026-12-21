@@ -495,6 +495,18 @@ static SyntheticSolidGlyphMetrics getSyntheticGreekGlyphMetrics(const EpdFontFam
       width,    height};
 }
 
+static SyntheticSolidGlyphMetrics getSyntheticGenderGlyphMetrics(const EpdFontFamily& font,
+                                                                 const EpdFontFamily::Style style, const uint32_t cp) {
+  const EpdFontData* data = font.getData(style);
+  const EpdGlyph* emGlyph = font.findGlyphData('M', style).glyph;
+  const int height = syntheticGlyph::genderHeight(data, emGlyph);
+  const int width = syntheticGlyph::genderWidth(cp, height);
+  const uint16_t advanceX = syntheticGlyph::genderAdvanceX(data, emGlyph, cp);
+  const int ascender = data && data->ascender > 0 ? data->ascender : height;
+  return {advanceX, ascender, syntheticGlyph::genderLeft(height), syntheticGlyph::genderTop(data, height),
+          width,    height};
+}
+
 static SyntheticSolidGlyphMetrics getSyntheticReplacementGlyphMetrics(const EpdFontFamily& font,
                                                                       const EpdFontFamily::Style style) {
   const EpdFontData* data = font.getData(style);
@@ -656,6 +668,37 @@ static void drawSyntheticGreekGlyphRotated90CW(const GfxRenderer& renderer, cons
                (gx >= metrics.width / 2 - s / 2 && gx < metrics.width / 2 - s / 2 + s && gy >= metrics.height / 2);
       }
       if (draw) drawPixelClipped(renderer, baseX + gy, baseY - gx, pixelState);
+    }
+  }
+}
+
+static void drawSyntheticGenderGlyph(const GfxRenderer& renderer, const SyntheticSolidGlyphMetrics& metrics,
+                                     const uint32_t cp, const int cursorX, const int baselineY, const bool pixelState) {
+  const int x = cursorX + metrics.left;
+  const int y = baselineY - metrics.top;
+  if (metrics.width <= 0 || metrics.height <= 0) return;
+
+  for (int gy = 0; gy < metrics.height; gy++) {
+    for (int gx = 0; gx < metrics.width; gx++) {
+      if (syntheticGlyph::genderPixel(cp, gx, gy, metrics.width, metrics.height)) {
+        drawPixelClipped(renderer, x + gx, y + gy, pixelState);
+      }
+    }
+  }
+}
+
+static void drawSyntheticGenderGlyphRotated90CW(const GfxRenderer& renderer, const SyntheticSolidGlyphMetrics& metrics,
+                                                const uint32_t cp, const int cursorX, const int cursorY,
+                                                const bool pixelState) {
+  const int baseX = cursorX + metrics.ascender - metrics.top;
+  const int baseY = cursorY - metrics.left;
+  if (metrics.width <= 0 || metrics.height <= 0) return;
+
+  for (int gy = 0; gy < metrics.height; gy++) {
+    for (int gx = 0; gx < metrics.width; gx++) {
+      if (syntheticGlyph::genderPixel(cp, gx, gy, metrics.width, metrics.height)) {
+        drawPixelClipped(renderer, baseX + gy, baseY - gx, pixelState);
+      }
     }
   }
 }
@@ -1175,6 +1218,18 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
     if (!hasRealGlyph && syntheticGlyph::isGreekFallback(cp)) {
       const auto metrics = getSyntheticGreekGlyphMetrics(font, style, cp);
       drawSyntheticGreekGlyph(*this, metrics, cp, lastBaseX, yPos, black);
+      lastBaseLeft = metrics.left;
+      lastBaseWidth = metrics.width;
+      lastBaseTop = metrics.top;
+      prevAdvanceFP = metrics.advanceX;
+      prevCp = cp;
+      prevScaledSmallCap = false;
+      continue;
+    }
+
+    if (!hasRealGlyph && syntheticGlyph::isGenderFallback(cp)) {
+      const auto metrics = getSyntheticGenderGlyphMetrics(font, style, cp);
+      drawSyntheticGenderGlyph(*this, metrics, cp, lastBaseX, yPos, black);
       lastBaseLeft = metrics.left;
       lastBaseWidth = metrics.width;
       lastBaseTop = metrics.top;
@@ -2803,6 +2858,13 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, const EpdFo
       continue;
     }
 
+    if (!hasRealGlyph && syntheticGlyph::isGenderFallback(cp)) {
+      prevAdvanceFP = getSyntheticGenderGlyphMetrics(font, style, cp).advanceX;
+      prevCp = cp;
+      prevScaledSmallCap = false;
+      continue;
+    }
+
     if (!hasRealGlyph && syntheticGlyph::isReplacementFallback(cp)) {
       prevAdvanceFP = getSyntheticReplacementGlyphMetrics(font, style).advanceX;
       prevCp = cp;
@@ -2959,6 +3021,17 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     if (!hasRealGlyph && syntheticGlyph::isGreekFallback(cp)) {
       const auto metrics = getSyntheticGreekGlyphMetrics(font, style, cp);
       drawSyntheticGreekGlyphRotated90CW(*this, metrics, cp, x, lastBaseY, black);
+      lastBaseLeft = metrics.left;
+      lastBaseWidth = metrics.width;
+      lastBaseTop = metrics.top;
+      prevAdvanceFP = metrics.advanceX;
+      prevCp = cp;
+      continue;
+    }
+
+    if (!hasRealGlyph && syntheticGlyph::isGenderFallback(cp)) {
+      const auto metrics = getSyntheticGenderGlyphMetrics(font, style, cp);
+      drawSyntheticGenderGlyphRotated90CW(*this, metrics, cp, x, lastBaseY, black);
       lastBaseLeft = metrics.left;
       lastBaseWidth = metrics.width;
       lastBaseTop = metrics.top;

@@ -110,6 +110,33 @@ void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const 
       continue;
     }
 
+    if (!isCombining && !hasRealGlyph && syntheticGlyph::isGenderFallback(cp)) {
+      const EpdFontData* data = getData(style);
+      const EpdGlyph* emGlyph = findGlyphData('M', style).glyph;
+      const int glyphHeight = syntheticGlyph::genderHeight(data, emGlyph);
+      const int glyphWidth = syntheticGlyph::genderWidth(cp, glyphHeight);
+      const int glyphLeft = syntheticGlyph::genderLeft(glyphHeight);
+      const int glyphTop = syntheticGlyph::genderTop(data, glyphHeight);
+      const uint16_t advanceX = syntheticGlyph::genderAdvanceX(data, emGlyph, cp);
+
+      if (prevCp != 0) {
+        const auto kernFP = getKerning(prevCp, cp, style);
+        lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
+      }
+
+      minX = std::min(minX, lastBaseX + glyphLeft);
+      maxX = std::max(maxX, lastBaseX + glyphLeft + glyphWidth);
+      minY = std::min(minY, glyphTop - glyphHeight);
+      maxY = std::max(maxY, glyphTop);
+
+      lastBaseLeft = glyphLeft;
+      lastBaseWidth = glyphWidth;
+      lastBaseTop = glyphTop;
+      prevAdvanceFP = advanceX;
+      prevCp = cp;
+      continue;
+    }
+
     if (!isCombining && !hasRealGlyph && syntheticGlyph::isReplacementFallback(cp)) {
       const EpdFontData* data = getData(style);
       const uint16_t advanceX = syntheticGlyph::replacementAdvanceX(data, getGlyph('M', style));
@@ -219,7 +246,9 @@ uint32_t EpdFontFamily::getFallbackCodepoint(const uint32_t cp, const Style styl
     return findGlyphData(aliasCp, style).glyph ? aliasCp : REPLACEMENT_GLYPH;
   }
   if (syntheticGlyph::isSpaceFallback(cp)) return cp;
-  if (syntheticGlyph::isSolid(cp) || syntheticGlyph::isGreekFallback(cp)) return cp;
+  if (syntheticGlyph::isSolid(cp) || syntheticGlyph::isGreekFallback(cp) || syntheticGlyph::isGenderFallback(cp)) {
+    return cp;
+  }
   return REPLACEMENT_GLYPH;
 }
 
