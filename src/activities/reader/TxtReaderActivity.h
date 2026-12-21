@@ -1,84 +1,164 @@
 #pragma once
-
+#include <Epub/RuledLineLayout.h>
 #include <Txt.h>
 
+#include <optional>
 #include <vector>
 
+#include "BookLoadingFeedback.h"
 #include "CrossPointSettings.h"
+#include "DeferredGrayscale.h"
+#include "PluginReaderEvents.h"
+#include "ReaderButtonShortcuts.h"
 #include "ReaderProgressSaveDebouncer.h"
 #include "activities/Activity.h"
-#if defined(CROSSINK_ENABLE_POKEMON)
-#include <PokemonTracker.h>
+#include "components/OptionPopup.h"
+#if CROSSINK_APP_CAP_TOUCH
+#include "activities/reader/ReaderPinchGesture.h"
 #endif
 
 class TxtReaderActivity final : public Activity {
+  PluginReaderEvents pluginEvents;
+  ReaderUtils::DeferredGrayscalePlanes deferredGrayscalePlanes;
+#ifdef SIMULATOR
+  friend struct ReaderMenuOrientationSmokeTest;
+  friend struct StatusBarFeatureSmokeTest;
+  friend struct ScreenCalibrationSmokeTest;
+#endif
+  OptionPopup quickActionsPopup;
   std::unique_ptr<Txt> txt;
 
   int currentPage = 0;
   int totalPages = 1;
   int pagesUntilFullRefresh = 0;
-  bool sideButtonLongPressHandled = false;
-  bool frontButtonLongPressHandled = false;
+  // Session-only display toggle; cached page layout remains unchanged.
+  bool statusBarVisible = true;
+  ReaderButtonShortcuts readerButtonShortcuts;
   bool longPowerButtonHandled = false;
   bool longPressBackHandled = false;
+  bool longPressMenuHandled = false;
+  bool skipRecentBookUpdateOnEntry = false;
   ReaderProgressSaveDebouncer progressSaveDebouncer;
-#if defined(CROSSINK_ENABLE_POKEMON)
-  pokemon::PokemonTurnVerifier pokemonTurnVerifier;
+#if CROSSINK_APP_CAP_TOUCH
+  ReaderPinchGesture pinchFontGesture;
 #endif
 
   // Streaming text reader - stores file offsets for each page
   std::vector<size_t> pageOffsets;  // File offset for start of each page
-  std::vector<std::string> currentPageLines;
+  struct PageLine {
+    std::string text;
+    RuledLineLayout row;
+  };
+  std::vector<PageLine> currentPageLines;
   int linesPerPage = 0;
   int viewportWidth = 0;
   bool initialized = false;
 
   // Cached settings for cache validation (different fonts/margins require re-indexing)
+  int8_t cachedCharacterSpacing = 0;
+  int cachedRuledViewport = -1;
+  int cachedRowHeight = 0;
   int cachedFontId = 0;
-  uint8_t cachedScreenMargin = 0;
+  uint8_t cachedVerticalMargin = 0;
+  uint8_t cachedHorizontalMargin = 0;
   uint8_t cachedParagraphAlignment = CrossPointSettings::LEFT_ALIGN;
+  int cachedTopStatusBarHeight = 0;
+  int cachedFooterReservedHeight = 0;
+  ScreenInsets cachedViewableInsets;
   int cachedOrientedMarginTop = 0;
   int cachedOrientedMarginRight = 0;
   int cachedOrientedMarginBottom = 0;
   int cachedOrientedMarginLeft = 0;
+  // Keep one content anchor through repeated bar edits until the reader turns a page.
+  std::optional<size_t> statusBarRelayoutOffset;
+  int statusBarRelayoutPage = -1;
 
   void renderPage();
   void renderStatusBar() const;
+  void requestPageTurn(bool previous, bool next);
 
   void initializeReader();
-  bool loadPageAtOffset(size_t offset, std::vector<std::string>& outLines, size_t& nextOffset);
+  static size_t parseAndWrapLines(const uint8_t* buffer, size_t chunkSize, size_t fileOffset, size_t fileSize,
+                                  int linesPerPage, const GfxRenderer& renderer, int fontId, int vw,
+                                  std::vector<PageLine>* outLines, int8_t characterSpacing, int ruledViewportHeight,
+                                  int requestedHeight);
+  bool loadPageAtOffset(size_t offset, std::vector<PageLine>* outLines, size_t& nextOffset, uint8_t* scratch = nullptr);
   void buildPageIndex();
   bool loadPageIndexCache();
   void savePageIndexCache() const;
   bool saveProgress(int page);
   bool queueProgressSave();
   bool flushQueuedProgress();
+  void saveProgressBeforeRestart();
   void loadProgress();
   void toggleDarkMode();
+  void toggleHomeButtonInReader();
   bool consumeLongPowerButtonRelease();
   bool consumeLongPowerButtonHold();
+  static bool supportsQuickAction(CrossPointSettings::SHORT_PWRBTN action);
+  bool executeReaderShortcutAction(CrossPointSettings::SHORT_PWRBTN action);
   bool executePowerButtonAction();
   bool executeLongPressBackAction();
-  void openReaderMenu();
+  bool changeReaderFontSize(bool larger, FontSizeStepMode mode = FontSizeStepMode::Wrap);
+  void cycleReaderFont();
+  // Font changes and layout invalidation share the caller's RenderLock.
+  void rebuildTextLayout();
+  bool applyReaderOrientation(uint8_t orientation);
+#if CROSSINK_APP_CAP_TOUCH
+  bool handlePinchFontResize();
+  void resetPinchFontGesture();
+#endif
+
+  BookLoadingFeedback openingFeedback;
+  bool showOpeningFeedback() {
+    if (!openingFeedback.showIfPending(renderer)) return false;
+    pagesUntilFullRefresh = 0;
+    return true;
+  }
 
  public:
   explicit TxtReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::unique_ptr<Txt> txt,
-                             int initialRefreshCountdown)
+                             int initialRefreshCountdown, bool skipRecentBookUpdateOnEntry = false,
+                             BookLoadingFeedback openingFeedback = {})
       : Activity("TxtReader", renderer, mappedInput),
         txt(std::move(txt)),
-        pagesUntilFullRefresh(initialRefreshCountdown) {}
+        pagesUntilFullRefresh(initialRefreshCountdown),
+        skipRecentBookUpdateOnEntry(skipRecentBookUpdateOnEntry),
+        openingFeedback(openingFeedback) {}
   void onEnter() override;
   void onExit() override;
+  void prepareForSleep() override {
+    if (!flushQueuedProgress()) LOG_ERR("PEVT", "Reader progress save failed before sleep");
+    pluginEvents.poll(getCurrentBookPath());
+    pluginEvents.flush(getCurrentBookPath());
+  }
   void loop() override;
   void render(RenderLock&&) override;
+  bool handleTwoFingerSwipeAction(CrossPointSettings::TWO_FINGER_SWIPE_ACTION action) override;
+  bool handleTwoFingerRotation(bool clockwise) override;
+#if CROSSINK_APP_CAP_TOUCH
+  void cancelPendingReaderPinch() override { pinchFontGesture.cancel(); }
+#endif
   bool prepareManualRefresh() override {
-    pagesUntilFullRefresh = 1;
+    pagesUntilFullRefresh = -1;
     return true;
   }
   bool isReaderActivity() const override { return true; }
+  bool isBookReaderActivity() const override { return true; }
+  bool usesMenuButtonOrientation() const override { return quickActionsPopup.isActive(); }
+  bool usesFullScreenReaderVerticalSwipes() const override {
+    return mappedInput.hasTouchHardware() && !mappedInput.hasHomeKey();
+  }
   bool canSnapshotForSleepOverlay() const override { return true; }
-  bool handlesReaderPowerSettingsOverride() const override { return true; }
+  bool allowPowerAsConfirmInReaderMode() const override { return quickActionsPopup.isActive(); }
+  bool blocksGlobalInput() const override { return quickActionsPopup.isActive(); }
+  bool handleShortcutAction(uint8_t action) override;
+  bool handleShortcutAction(CrossPointSettings::SHORT_PWRBTN action) override;
   std::string getCurrentBookPath() const override { return txt ? txt->getPath() : std::string{}; }
+  std::string getCurrentBookTitle() const override { return txt ? txt->getTitle() : std::string{}; }
+  bool getFrontlightPanelBookDetails(FrontlightPanelBookDetails& details) override;
+  void onFrontlightPanelOpened() override { saveProgressBeforeRestart(); }
+  bool handleFrontlightPanelResult(const FrontlightPanelResult& result) override;
 
   // Renders the last saved page to the frame buffer without flushing to display.
   // Used by SleepActivity to prepare the background for the overlay sleep mode.

@@ -8,17 +8,16 @@ import {
   verifyReleaseChecksum,
 } from '../release-client.js';
 
-
-test('selectReleaseAssets returns the full install, firmware, and checksum', () => {
+test('selectReleaseAssets returns the v1.0 universal X3/X4 full install, firmware, and checksum', () => {
   const result = selectReleaseAssets({
     tag_name: 'v1.0.0',
     assets: [
       {
-        name: 'xteink-pokemon-x3-full-v1.0.0.zip',
+        name: 'xteink-pokemon-x3-x4-full-v1.0.0.zip',
         browser_download_url: 'https://example.test/full',
       },
       {
-        name: 'xteink-pokemon-x3-firmware-v1.0.0.bin',
+        name: 'firmware-x3-x4.bin',
         browser_download_url: 'https://example.test/firmware',
       },
       { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/checksums' },
@@ -33,30 +32,34 @@ test('selectReleaseAssets returns the full install, firmware, and checksum', () 
   });
 });
 
-test('selectReleaseAssets keeps a legacy firmware-only release usable during rollout', () => {
+test('selectReleaseAssets still supports v0.1.x X3 asset names', () => {
   const result = selectReleaseAssets({
-    tag_name: 'rc-0.1.0-209ad6f',
+    tag_name: 'v0.1.1',
     assets: [
       {
-        name: 'xteink-pokemon-x3-v0.1.0-RC.bin',
-        browser_download_url: 'https://example.test/legacy-firmware',
+        name: 'xteink-pokemon-x3-full-v0.1.1.zip',
+        browser_download_url: 'https://example.test/v01-full',
       },
-      { name: 'SHA256SUMS', browser_download_url: 'https://example.test/legacy-checksums' },
+      {
+        name: 'xteink-pokemon-x3-firmware-v0.1.1.bin',
+        browser_download_url: 'https://example.test/v01-firmware',
+      },
+      { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/v01-checksums' },
     ],
   });
 
   assert.deepEqual(result, {
-    fullInstallUrl: '',
-    firmwareUrl: 'https://example.test/legacy-firmware',
-    checksumUrl: 'https://example.test/legacy-checksums',
-    version: 'rc-0.1.0-209ad6f',
+    fullInstallUrl: 'https://example.test/v01-full',
+    firmwareUrl: 'https://example.test/v01-firmware',
+    checksumUrl: 'https://example.test/v01-checksums',
+    version: '0.1.1',
   });
 });
 
 test('selectReleaseAssets rejects a release without firmware and checksum files', () => {
   assert.throws(
     () => selectReleaseAssets({ tag_name: 'v1.0.0', assets: [] }),
-    /release is missing the X3 firmware or checksum/i,
+    /release is missing the X3\/X4 firmware or checksum/i,
   );
 });
 
@@ -73,14 +76,14 @@ test('fetchLatestRelease falls back to the newest published prerelease', async (
         { draft: true, tag_name: 'draft', assets: [] },
         {
           draft: false,
-          tag_name: 'rc-0.1.0-209ad6f',
+          tag_name: 'v1.0.0',
           assets: [
             {
-              name: 'xteink-pokemon-x3-full-v0.1.0-RC.zip',
+              name: 'xteink-pokemon-x3-x4-full-v1.0.0.zip',
               browser_download_url: 'https://example.test/full',
             },
             {
-              name: 'xteink-pokemon-x3-firmware-v0.1.0-RC.bin',
+              name: 'firmware-x3-x4.bin',
               browser_download_url: 'https://example.test/firmware',
             },
             { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/checksums' },
@@ -94,13 +97,12 @@ test('fetchLatestRelease falls back to the newest published prerelease', async (
 
   assert.match(requestedUrls[0], /releases\/latest$/);
   assert.match(requestedUrls[1], /releases\?per_page=/);
-  assert.equal(result.version, 'rc-0.1.0-209ad6f');
+  assert.equal(result.version, '1.0.0');
   assert.equal(result.fullInstallUrl, 'https://example.test/full');
 });
 
 test('fetchLatestRelease reports a failed GitHub response', async () => {
   const fetchImpl = async () => ({ ok: false, status: 503 });
-
   await assert.rejects(() => fetchLatestRelease(fetchImpl), /release lookup failed \(503\)/i);
 });
 
@@ -111,14 +113,14 @@ test('fetchRelease loads an explicitly requested release tag', async () => {
     return {
       ok: true,
       json: async () => ({
-        tag_name: 'v0.1.0-rc.1',
+        tag_name: 'v1.0.0',
         assets: [
           {
-            name: 'xteink-pokemon-x3-full-v0.1.0-rc.1.zip',
+            name: 'xteink-pokemon-x3-x4-full-v1.0.0.zip',
             browser_download_url: 'https://example.test/full',
           },
           {
-            name: 'xteink-pokemon-x3-firmware-v0.1.0-rc.1.bin',
+            name: 'firmware-x3-x4.bin',
             browser_download_url: 'https://example.test/firmware',
           },
           { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/checksums' },
@@ -127,20 +129,20 @@ test('fetchRelease loads an explicitly requested release tag', async () => {
     };
   };
 
-  const result = await fetchRelease('v0.1.0-rc.1', fetchImpl);
+  const result = await fetchRelease('v1.0.0', fetchImpl);
 
-  assert.match(requestedUrl, /releases\/tags\/v0\.1\.0-rc\.1$/);
-  assert.equal(result.version, '0.1.0-rc.1');
+  assert.match(requestedUrl, /releases\/tags\/v1\.0\.0$/);
+  assert.equal(result.version, '1.0.0');
 });
 
 test('verifyReleaseChecksum selects the requested asset from a multi-file checksum list', async () => {
   const firmware = new TextEncoder().encode('x3 firmware');
   const digest = 'd544bfb52dd10be2aef2aeca42757cef80809bb98fed83a24db44552bc32918a';
-  const filename = 'xteink-pokemon-x3-firmware-v1.0.0.bin';
+  const filename = 'firmware-x3-x4.bin';
 
   await verifyReleaseChecksum(
     firmware,
-    `${'0'.repeat(64)}  xteink-pokemon-x3-full-v1.0.0.zip\n${digest}  ${filename}\n`,
+    `${'0'.repeat(64)}  xteink-pokemon-x3-x4-full-v1.0.0.zip\n${digest}  ${filename}\n`,
     filename,
   );
 

@@ -18,17 +18,15 @@ inline void cancelAndFinish(Activity& act) {
   act.finish();
 }
 
-// Dictionary screens normally follow the configured reader side-button layout.
-// Next/Next has no PageBack binding, so reserve Up/Left for previous navigation
-// and keep Down/Right as next.
+// Dictionary screens follow configured short page actions. When both side
+// buttons turn forward, reserve Up for previous navigation in the picker.
 inline bool dictionaryPageButtonTriggered(MappedInputManager& input, const bool previous) {
-  const bool usePress = SETTINGS.sideButtonLongPress == CrossPointSettings::SIDE_LONG_PRESS::SIDE_LONG_OFF;
-  const auto sideLayout = static_cast<CrossPointSettings::SIDE_BUTTON_LAYOUT>(SETTINGS.sideButtonLayout);
   const MappedInputManager::Button button =
-      sideLayout == CrossPointSettings::NEXT_NEXT
+      SETTINGS.sideButtonUpShort == CrossPointSettings::PAGE_TURN &&
+              SETTINGS.sideButtonDownShort == CrossPointSettings::PAGE_TURN
           ? (previous ? MappedInputManager::Button::Up : MappedInputManager::Button::Down)
           : (previous ? MappedInputManager::Button::PageBack : MappedInputManager::Button::PageForward);
-  return usePress ? input.wasPressed(button) : input.wasReleased(button);
+  return input.wasReleased(button);
 }
 
 inline void drawWordSelectButtonHints(GfxRenderer& renderer, const MappedInputManager& mappedInput,
@@ -39,7 +37,8 @@ inline void drawWordSelectButtonHints(GfxRenderer& renderer, const MappedInputMa
                            orientation == GfxRenderer::Orientation::LandscapeCounterClockwise;
   const char* previousLabel = isLandscape ? tr(STR_DIR_UP) : tr(STR_DIR_LEFT);
   const char* nextLabel = isLandscape ? tr(STR_DIR_DOWN) : tr(STR_DIR_RIGHT);
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), confirmLabel, previousLabel, nextLabel);
+  const auto labels =
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, previousLabel, nextLabel);
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 

@@ -5,36 +5,62 @@ nav_order: 2
 
 # Installation
 
-## Supported device
+## Supported Devices
 
-Xteink X3 only. Do not install this build on an X4, X4 Pro, Sticky, or another device.
+- Xteink X3 and X4
+- Xteink X4 Classic and X4 Pro
+- Seeed Studio Sticky
 
-Download the current package from the [download and install guide](https://padge01.github.io/xteink-pokemon-game/install.html) or the [GitHub releases page](https://github.com/padge01/xteink-pokemon-game/releases).
+Don't have a device yet? Get one directly from [Xteink](https://go.sjv.io/X4RGBb) or [Seeed Studio](https://www.seeedstudio.com/reTerminal-Sticky-p-6861.html?sensecap_affiliate=1Nxo3Gw&referring_service=link).
 
-## Full installation
+Note: Your purchases using the above affiliate links help support ongoing development of Crossink.
 
-1. Download `xteink-pokemon-x3-full-v<version>.zip` to a computer.
-2. Extract the ZIP. Do not copy the ZIP file itself to the SD card.
-3. Power off the X3 and put its SD card in the computer.
-4. Back up any `/.crosspoint/pokemon*.bin` files if present. Earlier `pokemon-v2-a.bin` and `pokemon-v2-b.bin` saves migrate automatically.
-5. Copy `update.bin` to the SD-card root and merge the extracted `pokemon` folder into the root.
-6. **Do not format the SD card. Do not delete any existing folder. Do not replace any existing folder.** Keep your books, sleep covers, settings, reading progress, and Pokémon saves in place.
-7. Confirm `update.bin` and the visible `pokemon` folder are directly at the SD-card root.
-8. If updating from a build that stored artwork under `/.crosspoint/pokemon`, use this full installation once. Do not move or delete the Pokémon save files in `/.crosspoint`.
-9. Safely eject the card and return it to the X3.
-10. Open **Settings → System → SD Card Firmware Update**, select `update.bin`, and confirm.
+## Languages and hyphenation
 
-The full ZIP contains the firmware and required artwork. It contains no Pokémon saves, books, reader configuration, or reading data.
+You can add menu languages and hyphenation packs without erasing your reader.
+Some devices keep installed packs on the SD card, so keep that card in the
+reader. See [Languages](./languages.md) for setup and recovery.
 
-## Firmware-only Wi-Fi update
+## Web Installation via USB
 
-Use this only when `/pokemon/` is already installed at the SD-card root. If the artwork is still under `/.crosspoint/pokemon/`, install the full ZIP once instead.
+#### For new installs and updates.
 
-1. Download `xteink-pokemon-x3-firmware-v<version>.bin`.
-2. Leave the SD card inside the X3 and open **File Transfer**.
-3. Open the address displayed by the X3 in a browser.
-4. Upload the `.bin` to the SD-card root.
-5. Exit File Transfer.
-6. Open **Settings → System → SD Card Firmware Update**, select the file, and confirm.
+Flashing means writing the CrossInk firmware (the reader's software) onto the device. Inky does this from your browser over a USB cable. Use a browser that supports it, such as Chrome or Edge.
 
-File Transfer only copies the firmware to the card. The firmware update always runs from the X3's settings.
+1. Connect your reader to your computer with a USB-C cable.
+2. Open [https://inky.crossink.dev/#flash-tools](https://inky.crossink.dev/#flash-tools) and select your device model.
+3. The latest version is selected for you. To go back to an earlier build, pick it from the dropdown.
+4. Choose the firmware option you want to install.
+5. Click **Flash Firmware** and follow the prompts.
+
+Keep the reader connected until Inky says it is finished. Some devices need to be put into download mode first. If Inky asks, follow the steps it shows. Always select your exact device model.
+
+## USB Drive
+
+On the X4 Classic and X4 Pro, you can plug the reader into your computer and use its SD card like a USB stick. This is handy for copying books and fonts.
+
+1. On the reader, go to **Home > File Transfer > USB Drive**.
+2. Connect the reader to your computer with a USB-C cable.
+3. When you are done, eject the drive on your computer first, then unplug the cable.
+
+The reader returns to the Home screen once the drive is ejected or the cable is removed.
+
+## SD Card Firmware Update
+
+#### For installing newer versions of CrossInk. Can be used by USB locked devices.
+
+1. Follow the steps from the Web Installation method above. Inky has an option to download the firmware instead of flashing over USB.
+2. Copy the downloaded `firmware-*.bin` file to your SD card. It can go in any folder.
+3. On the reader, go to **Settings > System > SD Card Firmware Update**, choose the `.bin` file, and confirm the update.
+4. Do not turn the reader off until the update finishes.
+
+If your reader already runs CrossInk, **Settings > System > Check for Updates** can also check for the latest version and install it over Wi-Fi.
+
+## USB Locked Devices
+
+Some devices ship with USB data transfer turned off, so a computer cannot flash them. If that is yours:
+
+1. Open [https://inky.crossink.dev/#flash-tools](https://inky.crossink.dev/#flash-tools) and tick **I have a locked device** at the top.
+2. The latest version is selected for you. To go back to an earlier build, pick it from the dropdown.
+3. Choose the firmware option you want to download.
+4. Click **Download update.bin** and follow the instructions on the page.

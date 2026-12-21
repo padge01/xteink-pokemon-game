@@ -9,13 +9,21 @@
 #include <vector>
 
 #include "../Activity.h"
+#include "CrossPointSettings.h"
 #include "util/DictionaryLookupController.h"
 #include "util/WordSelectNavigator.h"
+#if CROSSINK_APP_CAP_TOUCH
+#include "components/TextSelectionOverlay.h"
+#endif
 
 class DictionaryWordSelectActivity final : public Activity {
+#ifdef SIMULATOR
+  friend struct ClippingSelectionSmokeTest;
+  friend struct ScreenCalibrationSmokeTest;
+#endif
  public:
-  using ReaderBackgroundRenderFn = void (*)(void* context);
-  using ReaderPageReloadFn = std::unique_ptr<Page> (*)(void* context);
+  bool usesMenuButtonOrientation() const override { return false; }
+  using ReaderPageLoadFn = std::unique_ptr<Page> (*)(void* context, int pageOffset);
 
   // reservedBottomHeight is the post-bezel reserved space the caller (EpubReader)
   // left below the page text — status-bar height OR auto-page-turn indicator
@@ -24,36 +32,40 @@ class DictionaryWordSelectActivity final : public Activity {
   // path (no status bar, no auto-turn label visible during word-select).
   explicit DictionaryWordSelectActivity(
       GfxRenderer& renderer, MappedInputManager& mappedInput, std::unique_ptr<Page> page, int marginLeft, int marginTop,
-      std::string cachePath, std::string nextPageFirstWord = "", bool framebufferContainsPage = false,
-      int reservedBottomHeight = 0, int initialTouchX = -1, int initialTouchY = -1, bool autoLookupInitialWord = false,
-      const char* dictionaryFontFamilyName = nullptr, uint8_t dictionaryFontPointSize = 0,
-      void* readerContext = nullptr, ReaderBackgroundRenderFn readerBackgroundRender = nullptr,
-      ReaderPageReloadFn readerPageReload = nullptr)
+      std::string cachePath, std::string nextPageFirstWord = "", bool hasNextReaderPage = false,
+      bool framebufferContainsPage = false, int reservedBottomHeight = 0, int initialTouchX = -1,
+      int initialTouchY = -1, bool autoLookupInitialWord = false, const char* dictionaryFontFamilyName = nullptr,
+      uint8_t dictionaryFontPointSize = 0, void* readerContext = nullptr, ReaderPageLoadFn readerPageLoad = nullptr,
+      uint8_t wordHoldAction = SETTINGS.wordHoldAction)
       : Activity("DictionaryWordSelect", renderer, mappedInput),
         page(std::move(page)),
         marginLeft(marginLeft),
         marginTop(marginTop),
         cachePath(std::move(cachePath)),
         nextPageFirstWord(std::move(nextPageFirstWord)),
+        hasNextReaderPage_(hasNextReaderPage),
         // DictionaryLookupController borrows this activity-owned path.  Qualify
         // the member so it cannot instead bind to the constructor parameter,
         // which is destroyed as soon as construction completes.
-        controller(renderer, mappedInput, *this, this->cachePath),
+        controller(renderer, mappedInput, *this, this->cachePath, true),
         framebufferContainsPage_(framebufferContainsPage),
         reservedBottomHeight_(reservedBottomHeight),
         initialTouchX_(initialTouchX),
         initialTouchY_(initialTouchY),
         autoLookupInitialWord_(autoLookupInitialWord),
         dictionaryFontPointSize_(dictionaryFontPointSize),
+        wordHoldAction_(wordHoldAction),
         readerContext_(readerContext),
-        readerBackgroundRender_(readerBackgroundRender),
-        readerPageReload_(readerPageReload) {
+        readerPageLoad_(readerPageLoad) {
     if (dictionaryFontFamilyName) {
       std::strncpy(dictionaryFontFamilyName_, dictionaryFontFamilyName, sizeof(dictionaryFontFamilyName_) - 1);
     }
     navigator.setHighlightSnapshotStorage(&highlightSnapshotStorage_);
   }
 
+#if CROSSINK_APP_CAP_TOUCH
+  bool blocksGlobalInput() const override { return touchSelectionActive_; }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;
@@ -65,6 +77,7 @@ class DictionaryWordSelectActivity final : public Activity {
   int marginTop;
   std::string cachePath;
   std::string nextPageFirstWord;
+  bool hasNextReaderPage_ = false;
 
   struct WorkingSet {
     std::unique_ptr<WordSelectNavigator::WordInfo[]> words;
@@ -132,12 +145,54 @@ class DictionaryWordSelectActivity final : public Activity {
   // dictionary selection resident while laying out EPUB sections.
   char dictionaryFontFamilyName_[64] = "";
   uint8_t dictionaryFontPointSize_ = 0;
+  uint8_t wordHoldAction_;
+#if CROSSINK_APP_CAP_TOUCH
+  bool touchSelectionActive_ = false;
+  bool touchLookupEnabled_ = false;
+  bool ignoreTouchUntilRelease_ = false;
+  int touchDragOffsetX_ = 0;
+  int touchDragOffsetY_ = 0;
+  int touchPressedAction_ = -1;
+  // Only needed if the next-page working set cannot be built.
+
+  std::string pendingTouchPhrase_;
+  size_t pendingTouchWordCount_ = 0;
+  int touchPageEndIndex_ = -1;
+  uint32_t touchPageEndHeldSince_ = 0;
+  void showTouchSelectionActions(std::string phrase, size_t wordCount);
+  TextSelectionOverlay::Layout touchSelectionLayout() const;
+  bool handleTouchSelection();
+  bool beginTouchPress(const TextSelectionOverlay::Layout& layout, int x, int y);
+  void resetTouchDragTracking(int x, int y);
+  void sampleTouchDrag();
+  void updateTouchDrag();
+  bool isWithinSelectedPageEndDwellSlop(int x, int y) const;
+  void performTouchSelectionAction(int action);
+  void drawTouchSelection() const;
+  bool applyWordHoldAction_ = false;
   bool touchDragLookup_ = false;
+  bool touchDragHasMoved_ = false;
+  int touchDragStartX_ = 0;
+  int touchDragStartY_ = 0;
+  int touchDragX_ = 0;
+  int touchDragY_ = 0;
+  bool touchDragReleased_ = false;
+  bool touchPressPending_ = false;
+  bool touchTapPending_ = false;
+#endif
   void* readerContext_ = nullptr;
-  ReaderBackgroundRenderFn readerBackgroundRender_ = nullptr;
-  ReaderPageReloadFn readerPageReload_ = nullptr;
+  ReaderPageLoadFn readerPageLoad_ = nullptr;
+  int activePageOffset_ = 0;
   bool workingSetSuspended_ = false;
   bool workingSetMemoryError_ = false;
+  DictionaryClippingRequest pendingClippingRequest_{};
+  bool hasPendingClippingRequest_ = false;
+  bool hasCrossPageSelection_ = false;
+  DictionaryClippingRequest crossPageFirstRequest_{};
+  std::string crossPageLookupPrefix_;
+  size_t crossPageLookupWordCount_ = 0;
+  std::string crossPageMergedFirstWord_;
+  bool crossPageFirstWordWasMerged_ = false;
   int suspendedSelectionX_ = -1;
   int suspendedSelectionY_ = -1;
 
@@ -166,19 +221,28 @@ class DictionaryWordSelectActivity final : public Activity {
   // of the slow per-glyph fontMap fallback (~50ms each).
   void prebuildAdvanceTable();
 
-  void clearFrontButtonHintArea();
   void openDictionarySwitch();
   void renderDefinitionBackground();
   static void renderDefinitionBackgroundCallback(void* context);
   bool buildWorkingSet(bool consumeInitialConfirm);
   void suspendWorkingSet();
-  bool restoreWorkingSet();
 
   bool allocateWorkingSet();
   bool extractWords();
   bool mergeHyphenatedWords();
+  bool captureCurrentClippingRequest(DictionaryClippingRequest& request) const;
+  bool captureClippingRequest();
+#if CROSSINK_APP_CAP_TOUCH
+  bool continueTouchSelectionOnNextPage();
+  bool selectFirstWordForTouchDrag();
+  void finishTouchLookupOnCurrentPage(const std::string& phrase, size_t wordCount,
+                                      const DictionaryClippingRequest& request);
+  std::string finishTouchLookupPhrase();
+#endif
+  void resetCrossPageSelection();
+  void finishWithClippingRequest();
   bool appendText(const char* text, size_t length, uint16_t& offset);
   bool appendMergedText(const char* first, size_t firstLength, const char* second, size_t secondLength,
                         uint16_t& offset);
-  bool appendWord(WordSelectNavigator::WordInfo word);
+  bool appendWord(WordSelectNavigator::WordInfo word, int16_t rowY);
 };

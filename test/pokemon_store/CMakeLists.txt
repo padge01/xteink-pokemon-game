@@ -1,61 +1,10 @@
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-
-set(POKEMON_SPECIES_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(POKEMON_SPECIES_GENERATED_HEADER
-    "${POKEMON_SPECIES_GENERATED_DIR}/PokemonSpecies.generated.h")
-
-add_custom_command(
-  OUTPUT "${POKEMON_SPECIES_GENERATED_HEADER}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${POKEMON_SPECIES_GENERATED_DIR}"
-  COMMAND ${Python3_EXECUTABLE}
-          "${REPO_ROOT}/scripts/generate_pokemon_v2_species.py"
-          --input "${REPO_ROOT}/scripts/data/pokemon-kanto-v2.csv"
-          --output "${POKEMON_SPECIES_GENERATED_HEADER}"
-  DEPENDS
-    "${REPO_ROOT}/scripts/generate_pokemon_v2_species.py"
-    "${REPO_ROOT}/scripts/data/pokemon-kanto-v2.csv"
-  VERBATIM
-)
-
-add_executable(PokemonStoreCodecTest
-  PokemonStoreCodecTest.cpp
-  "${POKEMON_SPECIES_GENERATED_HEADER}"
-  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
-  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
-  ${REPO_ROOT}/lib/Pokemon/PokemonStoreCodec.cpp
-)
-
-target_include_directories(PokemonStoreCodecTest PRIVATE
-  "${POKEMON_SPECIES_GENERATED_DIR}"
-)
-
-target_link_libraries(PokemonStoreCodecTest PRIVATE
-  crosspoint_test_common
-)
-
-add_test(NAME PokemonStoreCodecTest COMMAND PokemonStoreCodecTest)
-
-add_executable(PokemonStoreTest
-  PokemonStoreTest.cpp
-  "${POKEMON_SPECIES_GENERATED_HEADER}"
-  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
-  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
-  ${REPO_ROOT}/lib/Pokemon/PokemonStoreCodec.cpp
-  ${REPO_ROOT}/src/pokemon/PokemonStore.cpp
-)
-
-target_include_directories(PokemonStoreTest PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/stubs"
-  "${POKEMON_SPECIES_GENERATED_DIR}"
-  "${REPO_ROOT}/src"
-)
-
-target_compile_definitions(PokemonStoreTest PRIVATE
-  CROSSINK_ENABLE_POKEMON=1
-)
-
-target_link_libraries(PokemonStoreTest PRIVATE
-  crosspoint_test_common
-)
-
-add_test(NAME PokemonStoreTest COMMAND PokemonStoreTest)
+add_library(pokemon_store STATIC ${REPO_ROOT}/src/pokemon/PokemonStore.cpp)
+target_include_directories(pokemon_store PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/src/pokemon ${REPO_ROOT}/lib/Memory)
+target_compile_definitions(pokemon_store PUBLIC CROSSINK_ENABLE_POKEMON=1
+  LEGACY_FIXTURE="${REPO_ROOT}/test/pokemon_legacy_import/fixtures/pokemon-a.bin")
+target_link_libraries(pokemon_store PUBLIC pokemon_rules crosspoint_test_common)
+target_compile_options(pokemon_store PRIVATE -fno-exceptions)
+add_executable(PokemonStoreTest PokemonStoreTest.cpp)
+target_link_libraries(PokemonStoreTest PRIVATE pokemon_store GTest::gtest_main)
+gtest_discover_tests(PokemonStoreTest)

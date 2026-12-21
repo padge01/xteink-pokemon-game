@@ -1,4 +1,4 @@
-#if defined(CROSSINK_ENABLE_POKEMON)
+#if defined(CROSSINK_ENABLE_POKEMON) || defined(POKEMON_HOST_TEST)
 
 #include "PokemonSpecies.h"
 
@@ -11,7 +11,7 @@ const SpeciesData* speciesData(const uint16_t speciesId) {
   return &generated::KANTO_SPECIES[speciesId - 1U];
 }
 
-std::span<const EvolutionRule> evolutionsFor(const uint16_t speciesId) {
+TableView<EvolutionRule> evolutionsFor(const uint16_t speciesId) {
   const SpeciesData* species = speciesData(speciesId);
   if (species == nullptr || species->evolutionCount == 0) return {};
   return {generated::EVOLUTION_RULES + species->evolutionOffset, species->evolutionCount};

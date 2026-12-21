@@ -25,6 +25,9 @@ class EpubReaderFootnotesActivity final : public Activity {
   bool allowPowerAsConfirmInReaderMode() const override { return true; }
 
  private:
+#ifdef SIMULATOR
+  friend struct ScreenCalibrationSmokeTest;
+#endif
   const std::vector<FootnoteEntry>& footnotes;
   int selectedIndex = 0;
   ButtonNavigator buttonNavigator;
@@ -34,6 +37,9 @@ class EpubReaderFootnotesActivity final : public Activity {
   std::atomic<bool> uiReady{false};
   int visibleRows = 1;
   int topIndex = 0;
+  bool ignoreInitialBackRelease = false;
+  bool ignoreInitialConfirmRelease = false;
+  bool ignoreInitialPowerRelease = false;
 
   static void listScreen(UiApp::ScreenType& screen, void* user);
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);

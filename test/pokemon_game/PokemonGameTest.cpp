@@ -1,977 +1,790 @@
-#include <cstdint>
-#include <cstdio>
-#include <iterator>
-#include <string_view>
+#include <gtest/gtest.h>
 
-#include "Pokemon/PokemonGame.h"
-#include "Pokemon/PokemonSpecies.h"
+#include <memory>
 
+#include "PokemonGame.h"
+#include "PokemonTms.h"
+#include "PokemonTrainers.h"
 namespace {
+using namespace pokemon;
+constexpr RandomSource low{nullptr, [](void*, uint32_t) { return 0U; }};
+constexpr RandomSource high{nullptr, [](void*, uint32_t n) { return n - 1; }};
 
-int failures = 0;
-
-#define CHECK(condition)                                                                \
-  do {                                                                                  \
-    if (!(condition)) {                                                                 \
-      std::fprintf(stderr, "%s:%d check failed: %s\n", __FILE__, __LINE__, #condition); \
-      ++failures;                                                                       \
-    }                                                                                   \
-  } while (false)
-
-uint32_t chooseFirst(void*, uint32_t) { return 0; }
-
-uint32_t chooseLast(void*, const uint32_t upperExclusive) { return upperExclusive - 1U; }
-
-struct SequenceRandom {
-  const uint32_t* values;
-  size_t count;
-  size_t index = 0;
-
-  static uint32_t next(void* context, const uint32_t upperExclusive) {
-    auto& sequence = *static_cast<SequenceRandom*>(context);
-    if (sequence.index >= sequence.count) {
-      std::fprintf(stderr, "unexpected random draw: upper=%u after %zu values\n", upperExclusive, sequence.count);
-      CHECK(false);
-      return 0;
+TEST(PokemonGame, FourStartersAndGenderRolls) {
+  for (uint16_t id : {1, 4, 7, 25}) {
+    PokemonState s;
+    EXPECT_FALSE(startNewGame(s, 2, low));
+    ASSERT_TRUE(startNewGame(s, id, low, "Leaf"));
+    EXPECT_FALSE(startNewGame(s, id, high));
+    const auto& p = s.party.members[0];
+    EXPECT_EQ(s.party.count, 1);
+    EXPECT_EQ(p.speciesId, id);
+    EXPECT_EQ(p.level, 5);
+    EXPECT_EQ(p.totalXp, xpRequired(5));
+    EXPECT_EQ(p.gender, Gender::Female);
+    EXPECT_STREQ(p.nickname, "Leaf");
+    EXPECT_EQ(p.hp, recordMaxHp(p));
+    EXPECT_EQ(s.map.area, 0);
+    EXPECT_TRUE(isSpeciesMarked(s.seen, id) && isSpeciesMarked(s.caught, id));
+    EXPECT_EQ(s.bag[BagItem::PokeBall], 10);
+    EXPECT_EQ(s.bag[BagItem::Potion], 2);
+    for (int i = 0; i < 2; ++i) {
+      ASSERT_NE(p.moves[i].moveId, 0);
+      EXPECT_EQ(p.moves[i].currentPp, moveData(p.moves[i].moveId)->pp);
     }
-    const uint32_t value = sequence.values[sequence.index++];
-    CHECK(value < upperExclusive);
-    return value;
+    PokemonState other;
+    ASSERT_TRUE(startNewGame(other, id, high));
+    EXPECT_EQ(other.party.members[0].gender, Gender::Male);
+    EXPECT_STREQ(other.party.members[0].nickname, "");
   }
+}
+TEST(PokemonGame, NoPreStarterBankingAndThreeXpPerTwoMinForAllSix) {
+  PokemonState s;
+  applyCreditedMinutes(s, 11, {});
+  EXPECT_EQ(s.bankedMinutes, 0u);
+  ASSERT_TRUE(startNewGame(s, 1, low));
+  EXPECT_EQ(s.readingMinutes, 0u);
+  EXPECT_EQ(s.bankedMinutes, 0u);
+  EXPECT_EQ(s.map.steps, 0);
+  EXPECT_EQ(s.party.members[0].totalXp, xpRequired(5));
+  applyCreditedMinutes(s, 11, low);
+  EXPECT_EQ(s.readingMinutes, 11u);
+  EXPECT_EQ(s.map.steps, 11);
+  EXPECT_EQ(s.party.members[0].totalXp, xpRequired(5) + 16);  // 11 * 3 / 2 = 16
+  s.party.members.fill(s.party.members[0]);
+  s.party.count = 6;
+  applyCreditedMinutes(s, 1, high);
+  for (const auto& p : s.party.members) EXPECT_EQ(p.totalXp, xpRequired(5) + 18);  // 12 * 3 / 2 = 18
+}
+
+TEST(PokemonGame, TwentyFiveHoursAndBatchIndependentRolls) {
+  PokemonState a;
+  startNewGame(a, 4, low);
+  a.battleProgress = 8;
+  auto b = a;
+  applyCreditedMinutes(a, 1500, high);
+  for (int i = 0; i < 1500; ++i) applyCreditedMinutes(b, 1, high);
+  EXPECT_EQ(a.map.area, MAP_INDIGO_PLATEAU);
+  EXPECT_EQ(a.map.area, b.map.area);
+  EXPECT_EQ(a.party.members[0].totalXp, xpRequired(5) + 2250);
+  EXPECT_EQ(a.party.members[0].totalXp, b.party.members[0].totalXp);
+  EXPECT_EQ(a.bag.counts, b.bag.counts);
+  for (int i = 0; i < WILD_CAPACITY; ++i) {
+    EXPECT_EQ(a.wild[i].speciesId, b.wild[i].speciesId);
+    EXPECT_EQ(a.wild[i].level, b.wild[i].level);
+  }
+}
+TEST(PokemonGame, CrossingTownHealsUnlessPaused) {
+  for (bool paused : {false, true}) {
+    PokemonState s;
+    startNewGame(s, 1, low);
+    auto& p = s.party.members[0];
+    p.status = Ailment::Poison;
+    p.hp = 1;
+    p.moves[0].currentPp = 0;
+    if (paused) s.savedBattle.kind = BattleKind::Wild;
+    applyCreditedMinutes(s, 55, low);
+    EXPECT_EQ(s.map.area, 3);
+    EXPECT_EQ(p.status, paused ? Ailment::Poison : Ailment::None);
+    EXPECT_EQ(p.moves[0].currentPp, paused ? 0 : moveData(p.moves[0].moveId)->pp);
+    EXPECT_EQ(p.hp == recordMaxHp(p), !paused);
+  }
+}
+TEST(PokemonGame, RouteGuaranteesAndHalfHourStonePreference) {
+  PokemonState s;
+  startNewGame(s, 25, low);
+  applyCreditedMinutes(s, 1, high);
+  ASSERT_TRUE(toggleCamp(s));
+  // Wild check runs every 10 min with 50% hit and guaranteed on 3rd check (30 min).
+  applyCreditedMinutes(s, 28, high);
+  EXPECT_EQ(s.wildCount, 0);
+  applyCreditedMinutes(s, 1, high);
+  EXPECT_EQ(s.wildCount, 1);
+  // Fixed route trainer #0 on Route 1 enqueues deterministically at 30 min (no miss roll).
+  EXPECT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  EXPECT_EQ(s.trainers[0].trainerClass, TrainerClass::Youngster);
+  // 60-min mark adds Trainer #1.
+  applyCreditedMinutes(s, 30, high);
+  EXPECT_EQ(s.trainerCount, 2);
+  EXPECT_EQ(s.trainers[1].trainerId, 1);
+  EXPECT_EQ(s.trainers[1].trainerClass, TrainerClass::Lass);
+  // 60 more min with low rng: 3 supply checks (80m, 100m, 120m) + 2 stone checks (90m, 120m) -> Thunder Stones.
+  applyCreditedMinutes(s, 60, low);
+  EXPECT_EQ(s.bag.counts[3], 2);
+  EXPECT_EQ(s.bag[BagItem::PokeBall], 13);
+  EXPECT_EQ(s.bag[BagItem::Potion], 5);
+  EXPECT_EQ(s.trainerCount, 2);
+  EXPECT_EQ(s.map.steps, 1);
+}
+struct SupplyTally {
+  int poke, great, ultra, potion, super, hyper, revive, restore, fullHeal;
 };
-
-uint32_t rejectUnexpectedDraw(void*, uint32_t) {
-  CHECK(false);
-  return 0;
-}
-
-pokemon::PokemonRecord leaderAtLevelFive() {
-  pokemon::PokemonRecord leader{};
-  leader.recordId = 7;
-  leader.totalXp = 52;
-  leader.speciesId = 25;
-  leader.caughtLevel = 5;
-  leader.gender = pokemon::Gender::Female;
-  leader.origin = pokemon::Origin::Starter;
-  return leader;
-}
-
-pokemon::PokemonState stateWithLeader(const pokemon::PokemonRecord& leader) {
-  pokemon::PokemonState state{};
-  state.partyRecordIds[0] = leader.recordId;
-  return state;
-}
-
-void collectionActionsExcludeOperationsThatCannotSucceed() {
-  const pokemon::CollectionActionSet loneParty = pokemon::collectionActions(true, 1);
-  CHECK(loneParty.count == 3);
-  CHECK(loneParty.items[0] == pokemon::CollectionAction::Summary);
-  CHECK(loneParty.items[1] == pokemon::CollectionAction::Rename);
-  CHECK(loneParty.items[2] == pokemon::CollectionAction::EvolutionPrompts);
-
-  const pokemon::CollectionActionSet reorderableParty = pokemon::collectionActions(true, 2);
-  CHECK(reorderableParty.count == 5);
-  CHECK(reorderableParty.items[0] == pokemon::CollectionAction::Summary);
-  CHECK(reorderableParty.items[1] == pokemon::CollectionAction::Move);
-  CHECK(reorderableParty.items[2] == pokemon::CollectionAction::Deposit);
-  CHECK(reorderableParty.items[3] == pokemon::CollectionAction::Rename);
-  CHECK(reorderableParty.items[4] == pokemon::CollectionAction::EvolutionPrompts);
-
-  const pokemon::CollectionActionSet fullPartyPc = pokemon::collectionActions(false, pokemon::PARTY_SIZE);
-  CHECK(fullPartyPc.count == 3);
-  CHECK(fullPartyPc.items[0] == pokemon::CollectionAction::Summary);
-  CHECK(fullPartyPc.items[1] == pokemon::CollectionAction::Rename);
-  CHECK(fullPartyPc.items[2] == pokemon::CollectionAction::EvolutionPrompts);
-
-  const pokemon::CollectionActionSet pcWithRoom = pokemon::collectionActions(false, pokemon::PARTY_SIZE - 1U);
-  CHECK(pcWithRoom.count == 4);
-  CHECK(pcWithRoom.items[0] == pokemon::CollectionAction::Summary);
-  CHECK(pcWithRoom.items[1] == pokemon::CollectionAction::Withdraw);
-  CHECK(pcWithRoom.items[2] == pokemon::CollectionAction::Rename);
-  CHECK(pcWithRoom.items[3] == pokemon::CollectionAction::EvolutionPrompts);
-}
-
-pokemon::Gender validGenderForSpecies(const uint16_t speciesId) {
-  const uint8_t genderRate = pokemon::speciesData(speciesId)->genderRate;
-  if (genderRate == 255) return pokemon::Gender::Genderless;
-  if (genderRate == 0) return pokemon::Gender::Male;
-  return pokemon::Gender::Female;
-}
-
-void creditedMinutesAdvanceLeaderAndReadingCounters() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  pokemon::RandomSource random{nullptr, chooseLast};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 15, 10, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.creditedMinutes == 15);
-  CHECK(result.previousLevel == 5);
-  CHECK(result.currentLevel == 5);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-  CHECK(leader.totalXp == 67);
-  CHECK(state.lifetimeMinutes == 15);
-  CHECK(state.readingMinuteRemainder == 15);
-  CHECK(state.encounterMisses == 1);
-}
-
-void creditClampsAndRejectsInvalidCallsWithoutMutation() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  leader.totalXp = 8339;
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.lifetimeMinutes = UINT32_MAX - 2U;
-  pokemon::RandomSource random{nullptr, chooseFirst};
-
-  const pokemon::CreditResult clamped =
-      pokemon::applyCreditedMinutes(state, leader, 10, 20, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(clamped.status == pokemon::CreditStatus::Applied);
-  CHECK(clamped.previousLevel == 99);
-  CHECK(clamped.currentLevel == 100);
-  CHECK(leader.totalXp == pokemon::MAXIMUM_TOTAL_XP);
-  CHECK(state.lifetimeMinutes == UINT32_MAX);
-
-  pokemon::PokemonRecord rejectedLeader = leaderAtLevelFive();
-  pokemon::PokemonState rejectedState = stateWithLeader(rejectedLeader);
-  rejectedState.partyRecordIds[0] = 99;
-  const pokemon::PokemonRecord leaderBefore = rejectedLeader;
-  const pokemon::PokemonState stateBefore = rejectedState;
-  const pokemon::CreditResult rejected =
-      pokemon::applyCreditedMinutes(rejectedState, rejectedLeader, 10, 20, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(rejected.status == pokemon::CreditStatus::Rejected);
-  CHECK(rejectedLeader == leaderBefore);
-  CHECK(rejectedState == stateBefore);
-
-  rejectedState = stateWithLeader(rejectedLeader);
-  const pokemon::CreditResult noChange =
-      pokemon::applyCreditedMinutes(rejectedState, rejectedLeader, 0, 20, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(noChange.status == pokemon::CreditStatus::NoChange);
-  CHECK(rejectedLeader == leaderBefore);
-  CHECK(rejectedState == stateWithLeader(rejectedLeader));
-}
-
-void fourthEncounterCheckIsForcedAndCreatesOnlyOneEvent() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  constexpr uint32_t draws[] = {
-      2, 2, 2,     // Three encounter misses.
-      1,           // Hourly item miss.
-      1, 0, 0, 0,  // Legendary miss, first weighted species, minimum level, female roll.
-  };
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  for (uint8_t check = 1; check <= 3; ++check) {
-    const pokemon::CreditResult result =
-        pokemon::applyCreditedMinutes(state, leader, 15, 10, pokemon::OwnedEvolutionNeeds{}, random);
-    CHECK(result.status == pokemon::CreditStatus::Applied);
-    CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-    CHECK(state.encounterMisses == check);
-    CHECK(state.itemMisses == 0);
+// Every percentile once, so the tallies are the exact tier weights.
+SupplyTally trailTally(uint8_t wins) {
+  SupplyTally total{};
+  for (uint32_t roll = 0; roll < 100; ++roll) {
+    auto state = std::make_unique<PokemonState>();
+    auto& s = *state;
+    EXPECT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = wins;
+    s.bag = {};
+    s.readingMinutes = 19;
+    RandomSource rng{&roll, [](void* context, uint32_t n) -> uint32_t {
+                       return n == 100 ? *static_cast<uint32_t*>(context) : n == 10 ? 9 : 0;
+                     }};
+    EXPECT_TRUE(applyCreditedMinutes(s, 1, rng));
+    const auto& b = s.bag;
+    EXPECT_EQ(b[BagItem::PokeBall] + b[BagItem::GreatBall] + b[BagItem::UltraBall], 1);
+    EXPECT_EQ(b[BagItem::Potion] + b[BagItem::SuperPotion] + b[BagItem::HyperPotion] + b[BagItem::Revive] +
+                  b[BagItem::FullRestore] + b[BagItem::FullHeal],
+              1);
+    total.poke += b[BagItem::PokeBall];
+    total.great += b[BagItem::GreatBall];
+    total.ultra += b[BagItem::UltraBall];
+    total.potion += b[BagItem::Potion];
+    total.super += b[BagItem::SuperPotion];
+    total.hyper += b[BagItem::HyperPotion];
+    total.revive += b[BagItem::Revive];
+    total.restore += b[BagItem::FullRestore];
+    total.fullHeal += b[BagItem::FullHeal];
   }
-
-  const pokemon::CreditResult forced =
-      pokemon::applyCreditedMinutes(state, leader, 15, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(forced.status == pokemon::CreditStatus::Applied);
-  CHECK(forced.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 1);
-  CHECK(state.pendingEvents[0].level == 2);
-  CHECK(state.pendingEvents[0].gender == pokemon::Gender::Female);
-  CHECK(state.encounterMisses == 0);
-  CHECK(state.itemMisses == 1);
-  CHECK(state.readingMinuteRemainder == 0);
-  CHECK(state.lifetimeMinutes == 60);
-  CHECK(sequence.index == std::size(draws));
+  return total;
 }
-
-void fifteenMinuteCheckUsesFortyPercentEncounterChance() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  constexpr uint32_t draws[] = {
-      1,  // Second successful value in a 2-in-5 encounter roll.
-      1,  // Legendary miss.
-      0,  // First weighted species.
-      0,  // Minimum encounter level.
-      0,  // Female gender roll.
-  };
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 15, 10, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Encounter);
-  CHECK(state.readingMinuteRemainder == 15);
-  CHECK(sequence.index == std::size(draws));
+TEST(PokemonGame, TrailSuppliesFollowBadges) {
+  for (int wins = 0; wins <= GYM_COUNT; ++wins) {
+    const SupplyTally want = wins < 3   ? SupplyTally{100, 0, 0, 75, 0, 0, 10, 0, 15}
+                             : wins < 6 ? SupplyTally{50, 50, 0, 25, 45, 0, 15, 0, 15}
+                             : wins < 8 ? SupplyTally{20, 45, 35, 0, 25, 35, 15, 10, 15}
+                                        : SupplyTally{0, 40, 60, 0, 10, 30, 15, 35, 10};
+    const auto got = trailTally(wins);
+    EXPECT_EQ(got.poke, want.poke) << wins;
+    EXPECT_EQ(got.great, want.great) << wins;
+    EXPECT_EQ(got.ultra, want.ultra) << wins;
+    EXPECT_EQ(got.potion, want.potion) << wins;
+    EXPECT_EQ(got.super, want.super) << wins;
+    EXPECT_EQ(got.hyper, want.hyper) << wins;
+    EXPECT_EQ(got.revive, want.revive) << wins;
+    EXPECT_EQ(got.restore, want.restore) << wins;
+    EXPECT_EQ(got.fullHeal, want.fullHeal) << wins;
+  }
 }
-
-void fullQueueCreditsReadingAndPrimesGuaranteesWithoutRolling() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.pendingEvents[0] = {
-      0, 81, 24, pokemon::Gender::Genderless, pokemon::EvolutionItem::None, pokemon::PendingEventKind::Encounter};
-  state.pendingEvents[1] = {
-      0, 0, 0, pokemon::Gender::Unknown, pokemon::EvolutionItem::MoonStone, pokemon::PendingEventKind::Item};
-  state.pendingEvents[2] = {leader.recordId,
-                            26,
-                            0,
-                            pokemon::Gender::Unknown,
-                            pokemon::EvolutionItem::None,
-                            pokemon::PendingEventKind::Evolution};
-  state.readingMinuteRemainder = 59;
-  const auto pendingBefore = state.pendingEvents;
-  const uint32_t xpBefore = leader.totalXp;
-  pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 1, 50, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-  CHECK(state.pendingEvents == pendingBefore);
-  CHECK(state.encounterMisses == 3);
-  CHECK(state.itemMisses == 19);
-  CHECK(state.readingMinuteRemainder == 0);
-  CHECK(state.lifetimeMinutes == 1);
-  CHECK(leader.totalXp == xpBefore + 1U);
+TEST(PokemonGame, TrailSuppliesKeepTwentyMinCadenceHalfHourStonePityAndCap) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+  s.battleProgress = 8;
+  s.bag = {};
+  s.bag[BagItem::UltraBall] = s.bag[BagItem::FullRestore] = 98;
+  applyCreditedMinutes(s, 19, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 98);
+  applyCreditedMinutes(s, 1, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
+  EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+  applyCreditedMinutes(s, 20, low);
+  EXPECT_EQ(s.bag[BagItem::UltraBall], 99);
+  EXPECT_EQ(s.bag[BagItem::FullRestore], 99);
+  // Four dry 30-min checks (2 hours) guarantee a stone on the 5th check (2.5 hours total).
+  s.bag = {};
+  s.readingMinutes = 0;
+  s.stoneMisses = 0;
+  applyCreditedMinutes(s, 4 * 30, high);
+  EXPECT_EQ(s.stoneMisses, 4);
+  EXPECT_EQ(s.bag.counts, PokemonBag{}.counts);
+  applyCreditedMinutes(s, 30, high);
+  EXPECT_EQ(s.stoneMisses, 0);
+  EXPECT_EQ(s.bag.counts[6], 1);
 }
-
-void oneBoundaryQueuesItemEncounterAndEvolutionInOrder() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  leader.speciesId = 1;
-  leader.totalXp = pokemon::xpRequired(16) - 1U;
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.readingMinuteRemainder = 59;
-  state.encounterMisses = 3;
-  state.itemMisses = 19;
-  constexpr uint32_t draws[] = {
-      0,           // Select the first forced item.
-      1, 0, 0, 0,  // Legendary miss, first species, minimum level, female roll.
-  };
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 1, 25, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(pokemon::pendingEventCount(state) == 3);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Item);
-  CHECK(state.pendingEvents[1].kind == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[2].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[2].recordId == leader.recordId);
-  CHECK(state.pendingEvents[2].speciesId == 2);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::ItemFound);
-  CHECK(sequence.index == std::size(draws));
+TEST(PokemonGame, TownOnlyRollsWildAndProtectsUncaughtQueue) {
+  PokemonState s;
+  startNewGame(s, 1, low);
+  toggleCamp(s);
+  s.wildCount = 4;
+  for (int i = 0; i < 4; ++i) s.wild[i].speciesId = 30 + i;
+  applyCreditedMinutes(s, 60, low);
+  EXPECT_EQ(s.trainerCount, 0);
+  EXPECT_EQ(s.wild[0].speciesId, 30);
+  markSpecies(s.caught, 31);
+  applyCreditedMinutes(s, 10, low);
+  EXPECT_EQ(s.wildCount, 4);
+  EXPECT_EQ(s.wild[0].speciesId, 30);
+  EXPECT_EQ(s.wild[1].speciesId, 32);
+  EXPECT_EQ(s.wild[2].speciesId, 33);
+  EXPECT_EQ(s.wild[3].speciesId, 16);
 }
-
-void resolvingEventsPopsOnlyTheFrontAndRefreshesTheNotice() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  leader.speciesId = 1;
-  leader.totalXp = pokemon::xpRequired(16);
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.pendingEvents[0] = {
-      0, 0, 0, pokemon::Gender::Unknown, pokemon::EvolutionItem::MoonStone, pokemon::PendingEventKind::Item};
-  state.pendingEvents[1] = {
-      0, 4, 6, pokemon::Gender::Female, pokemon::EvolutionItem::None, pokemon::PendingEventKind::Encounter};
-  state.pendingEvents[2] = {leader.recordId,
-                            2,
-                            0,
-                            pokemon::Gender::Unknown,
-                            pokemon::EvolutionItem::None,
-                            pokemon::PendingEventKind::Evolution};
-  state.dashboardNotice = pokemon::DashboardNotice::ItemFound;
-
-  CHECK(pokemon::acknowledgeItem(state, leader));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Encounter);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::NewPokemon);
-
-  pokemon::RecordMutation mutation{};
-  CHECK(pokemon::resolveEncounter(state, leader, pokemon::EncounterChoice::Pass, nullptr, mutation));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::WhatsThis);
-
-  CHECK(pokemon::resolveEvolution(state, leader, pokemon::EvolutionChoice::Cancel, mutation));
-  CHECK(pokemon::pendingEventCount(state) == 0);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::None);
+TEST(PokemonGame, CaveMewtwoAndFinalMew) {
+  PokemonState s;
+  startNewGame(s, 1, low);
+  EXPECT_FALSE(flyToArea(s, MAP_CERULEAN_CAVE));
+  s.battleProgress = 13;
+  ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+  applyCreditedMinutes(s, 10, low);
+  EXPECT_EQ(s.wild[0].speciesId, 150);
+  EXPECT_EQ(s.wild[0].level, 70);
+  for (int i = 1; i <= 150; ++i) markSpecies(s.caught, i);
+  applyCreditedMinutes(s, 10, low);
+  EXPECT_EQ(s.wild[1].speciesId, 151);
+  EXPECT_EQ(s.wild[1].level, 70);
 }
-
-void encounterDueWithLevelGainQueuesEncounterBeforeEvolution() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::xpRequired(16) - 1U;
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  state.readingMinuteRemainder = 59;
-  state.encounterMisses = 3;
-  constexpr uint32_t draws[] = {1, 1, 0, 0, 0};
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 0, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 1);
-  CHECK(state.pendingEvents[1].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[1].speciesId == 2);
-  CHECK(state.itemMisses == 1);
-}
-
-void forcedItemWithLevelGainQueuesItemBeforeEvolution() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::xpRequired(16) - 1U;
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  state.readingMinuteRemainder = 59;
-  state.itemMisses = 19;
-  constexpr uint32_t draws[] = {
-      0,  // Select the first forced item.
-      2,  // Miss the encounter due at the hourly boundary.
-  };
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 0, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Item);
-  CHECK(state.pendingEvents[1].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.itemCounts[0] == 1);
-  CHECK(sequence.index == std::size(draws));
-}
-
-void multiHourCreditUsesLifetimeAtEachHourlyBoundary() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.lifetimeMinutes = 1079;
-  state.readingMinuteRemainder = 59;
-  state.encounterMisses = 3;
-  constexpr uint32_t draws[] = {
-      1, 1, 0, 0, 0,  // 1080 minutes: item miss, then a regular encounter.
-      2, 2, 2,        // Three encounter misses.
-      1, 1, 0, 0, 0,  // 1140 minutes: item miss, then a regular encounter.
-      2, 2, 2,        // Three more encounter misses.
-      1, 0, 0, 0,     // 1200 minutes: item miss, Articuno, minimum level.
-  };
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 121, 75, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 1);
-  CHECK(state.pendingEvents[0].level == 14);
-  CHECK(state.pendingEvents[2].speciesId == 144);
-  CHECK(state.pendingEvents[2].level == 14);
-  CHECK(state.lifetimeMinutes == 1200);
-  CHECK(sequence.index == std::size(draws));
-}
-
-pokemon::PendingEvent forceEncounterAtProgress(const uint8_t progress, const uint32_t* draws, const size_t drawCount) {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.encounterMisses = 3;
-  SequenceRandom sequence{draws, drawCount};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 15, progress, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(sequence.index == drawCount);
-  return state.pendingEvents[0];
-}
-
-void progressBandsGateStagesAndEncounterLevels() {
-  constexpr uint32_t earlyDraws[] = {1, 1, 4, 0};
-  const pokemon::PendingEvent early = forceEncounterAtProgress(0, earlyDraws, std::size(earlyDraws));
-  CHECK(early.speciesId == 4);
-  CHECK(early.level == 6);
-  CHECK(early.gender == pokemon::Gender::Female);
-
-  constexpr uint32_t middleDraws[] = {1, 1, 7, 7};
-  const pokemon::PendingEvent middle = forceEncounterAtProgress(50, middleDraws, std::size(middleDraws));
-  CHECK(middle.speciesId == 2);
-  CHECK(middle.level == 16);
-  CHECK(middle.gender == pokemon::Gender::Male);
-
-  constexpr uint32_t finalDraws[] = {1, 2, 10, 0};
-  const pokemon::PendingEvent finalStage = forceEncounterAtProgress(75, finalDraws, std::size(finalDraws));
-  CHECK(finalStage.speciesId == 3);
-  CHECK(finalStage.level == 24);
-  CHECK(finalStage.gender == pokemon::Gender::Female);
-}
-
-void everyEligibleRegularEncounterWeightIntervalSelectsItsSpecies() {
-  constexpr uint8_t progressBands[] = {0, 25, 50, 75, 95};
-  for (const uint8_t progress : progressBands) {
-    uint32_t cumulativeWeight = 0;
-    for (uint16_t speciesId = 1; speciesId <= pokemon::KANTO_SPECIES_COUNT; ++speciesId) {
-      const pokemon::SpeciesData& species = *pokemon::speciesData(speciesId);
-      const bool eligible = species.acquisition == pokemon::Acquisition::Wild &&
-                            (species.stage != pokemon::EvolutionStage::Middle || progress >= 50) &&
-                            (species.stage != pokemon::EvolutionStage::Final || progress >= 75);
-      if (!eligible) continue;
-
-      const uint32_t draws[] = {1, cumulativeWeight, 0, 0};
-      const size_t drawCount = species.genderRate == 0 || species.genderRate == 8 || species.genderRate == 255 ? 3 : 4;
-      const pokemon::PendingEvent event = forceEncounterAtProgress(progress, draws, drawCount);
-      CHECK(event.speciesId == speciesId);
-      uint8_t expectedMinimumLevel = 2;
-      if (progress >= 95)
-        expectedMinimumLevel = 18;
-      else if (progress >= 75)
-        expectedMinimumLevel = 14;
-      else if (progress >= 50)
-        expectedMinimumLevel = 9;
-      else if (progress >= 25)
-        expectedMinimumLevel = 5;
-      CHECK(event.level == expectedMinimumLevel);
-      const bool speciallyRare = speciesId == 1 || speciesId == 4 || speciesId == 7 || speciesId == 25;
-      uint8_t weight = 1;
-      if (!speciallyRare && species.captureRate >= 200)
-        weight = 4;
-      else if (!speciallyRare && species.captureRate >= 120)
-        weight = 3;
-      else if (!speciallyRare && species.captureRate >= 60)
-        weight = 2;
-      cumulativeWeight += weight;
+TEST(PokemonGame, FixedTrainersSkipRevisitAndPostGameRematches) {
+  EXPECT_EQ(kantoTrainerCount(), 44);
+  PokemonState s;
+  startNewGame(s, 1, low);
+  ASSERT_TRUE(applyCreditedMinutes(s, 1, low));  // Route 1
+  toggleCamp(s);
+  ASSERT_TRUE(applyCreditedMinutes(s, 29, high));
+  ASSERT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  // Skip without setting defeated bit -> re-encounters Trainer #0 on next check.
+  ASSERT_TRUE(dismissRoadTrainer(s, 0));
+  EXPECT_EQ(defeatedTrainerCount(s.defeatedTrainers), 0);
+  ASSERT_TRUE(applyCreditedMinutes(s, 30, high));
+  ASSERT_EQ(s.trainerCount, 1);
+  EXPECT_EQ(s.trainers[0].trainerId, 0);
+  // Defeating both Route 1 trainers prevents further pre-Champion spawns there.
+  s.defeatedTrainers = (uint64_t{1} << 0) | (uint64_t{1} << 1);
+  ASSERT_TRUE(dismissRoadTrainer(s, 0));
+  EXPECT_EQ(defeatedTrainerCount(s.defeatedTrainers), 2);
+  ASSERT_TRUE(applyCreditedMinutes(s, 60, high));
+  EXPECT_EQ(s.trainerCount, 0);
+  // Post-Champion on a cleared route falls back to repeatable Lv55-75 Ace/Cooltrainer rematches.
+  for (auto rng : {low, high}) {
+    PokemonState post;
+    startNewGame(post, 1, low);
+    post.battleProgress = CHAMPION_GYM_INDEX;
+    post.defeatedTrainers = (uint64_t{1} << 0) | (uint64_t{1} << 1);
+    post.trainerMisses = 3;
+    applyCreditedMinutes(post, 30, rng);
+    ASSERT_EQ(post.trainerCount, 1);
+    const auto t = post.trainers[0];
+    EXPECT_EQ(t.trainerId, REMATCH_TRAINER_ID);
+    EXPECT_EQ(t.level, rng.below == low.below ? 55 : 75);
+    EXPECT_EQ(t.trainerClass, rng.below == low.below ? TrainerClass::Ace : TrainerClass::Cooltrainer);
+    auto& team = post.savedBattle.team;
+    ASSERT_EQ(buildTrainerTeam(t, team), 3);
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_GE(team[i].level, 55);
+      EXPECT_LE(team[i].level, 75);
     }
   }
 }
-
-void itemRollAndPityPreferAnOwnedEvolutionNeed() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.readingMinuteRemainder = 59;
-  constexpr uint32_t randomItemDraws[] = {
-      0,  // Trigger the hourly item.
-      2,  // Miss the encounter due at the same boundary.
-  };
-  SequenceRandom randomItemSequence{randomItemDraws, std::size(randomItemDraws)};
-  pokemon::RandomSource randomItem{&randomItemSequence, SequenceRandom::next};
-  const pokemon::OwnedEvolutionNeeds thunderNeeded{1U << 2U};
-
-  pokemon::CreditResult result = pokemon::applyCreditedMinutes(state, leader, 1, 25, thunderNeeded, randomItem);
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Item);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Item);
-  CHECK(state.pendingEvents[0].item == pokemon::EvolutionItem::ThunderStone);
-  CHECK(state.itemCounts[2] == 1);
-  CHECK(state.itemMisses == 0);
-  CHECK(state.encounterMisses == 1);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::ItemFound);
-
-  CHECK(pokemon::acknowledgeItem(state, leader));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::None);
-
-  state.itemMisses = 19;
-  state.readingMinuteRemainder = 59;
-  pokemon::RandomSource pityRandom{nullptr, chooseLast};
-  result = pokemon::applyCreditedMinutes(state, leader, 1, 25, thunderNeeded, pityRandom);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Item);
-  CHECK(state.pendingEvents[0].item == pokemon::EvolutionItem::ThunderStone);
-  CHECK(state.itemCounts[2] == 2);
+TEST(PokemonGame, MultipleMoveChoicesAndLevelEvolution) {
+  PokemonState s;
+  startNewGame(s, 1, low);
+  auto& p = s.party.members[0];
+  EXPECT_FALSE(evolvePokemon(s, 0));
+  grantXp(p, xpRequired(27) - p.totalXp);
+  EXPECT_EQ(p.hp, recordMaxHp(p));
+  EXPECT_EQ(p.moves[2].moveId, 73);
+  EXPECT_EQ(p.moves[3].moveId, 22);
+  EXPECT_EQ(waitingMove(p), 77);
+  EXPECT_FALSE(evolvePokemon(s, 0));
+  ASSERT_TRUE(resolveMove(s, 0, 0));
+  EXPECT_EQ(p.moves[0].moveId, 77);
+  EXPECT_EQ(waitingMove(p), 75);
+  ASSERT_TRUE(resolveMove(s, 0, 4));
+  ASSERT_TRUE(evolvePokemon(s, 0));
+  EXPECT_EQ(p.speciesId, 2);
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 2));
+  EXPECT_EQ(p.hp, recordMaxHp(p));
+  for (int id = 1; id <= 151; ++id) EXPECT_LE(learnsetFor(id).size(), 16u);
 }
-
-void saturatedItemsDoNotRejectReadingCredit() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.itemCounts.fill(UINT16_MAX);
-  state.itemMisses = 19;
-  state.readingMinuteRemainder = 59;
-  constexpr uint32_t draws[] = {2};
-  SequenceRandom sequence{draws, std::size(draws)};
-  pokemon::RandomSource random{&sequence, SequenceRandom::next};
-
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 1, 25, pokemon::OwnedEvolutionNeeds{}, random);
-
-  CHECK(result.status == pokemon::CreditStatus::Applied);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-  CHECK(leader.totalXp == 53);
-  CHECK(state.lifetimeMinutes == 1);
-  CHECK(state.itemMisses == 0);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-  CHECK(sequence.index == 1);
-  for (const uint16_t count : state.itemCounts) CHECK(count == UINT16_MAX);
-
-  state = stateWithLeader(leader);
-  state.itemCounts[2] = UINT16_MAX;
-  state.itemMisses = 19;
-  state.readingMinuteRemainder = 59;
-  constexpr uint32_t fallbackDraws[] = {
-      0,  // Select Moon Stone from the non-saturated fallback items.
-      2,  // Miss the encounter due at the same hourly boundary.
-  };
-  SequenceRandom fallbackSequence{fallbackDraws, std::size(fallbackDraws)};
-  pokemon::RandomSource fallbackRandom{&fallbackSequence, SequenceRandom::next};
-  const pokemon::OwnedEvolutionNeeds thunderNeeded{1U << 2U};
-  const pokemon::CreditResult fallback =
-      pokemon::applyCreditedMinutes(state, leader, 1, 25, thunderNeeded, fallbackRandom);
-  CHECK(fallback.status == pokemon::CreditStatus::Applied);
-  CHECK(state.pendingEvents[0].item == pokemon::EvolutionItem::MoonStone);
-  CHECK(state.itemCounts[0] == 1);
-  CHECK(state.itemCounts[2] == UINT16_MAX);
+TEST(PokemonGame, ManagePartyWithoutStrandingPlayer) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_FALSE(deposit(s, 0));
+  ASSERT_TRUE(createRecord(s.box.members[0], 25, 11, low));
+  s.box.count = 1;
+  ASSERT_TRUE(withdraw(s, 0));
+  EXPECT_FALSE(withdraw(s, 0));
+  ASSERT_TRUE(setLead(s, 1));
+  EXPECT_EQ(s.party.members[0].speciesId, 25);
+  s.party.members[1].hp = 0;
+  EXPECT_FALSE(deposit(s, 0));
+  ASSERT_TRUE(deposit(s, 1));
+  EXPECT_EQ(s.box.members[0].speciesId, 4);
+  EXPECT_FALSE(swapPartyWithBox(s, 0, 0));
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(withdraw(s, 0));
+  s.savedBattle.kind = BattleKind::None;
+  s.box.count = BOX_SIZE;
+  s.box.members[BOX_SIZE - 1] = s.box.members[0];
+  ASSERT_TRUE(withdraw(s, BOX_SIZE - 1));
+  s.box.count = BOX_SIZE;
+  EXPECT_FALSE(deposit(s, 1));
+  s.party.count = PARTY_SIZE;
+  EXPECT_FALSE(withdraw(s, 0));
 }
-
-void legendaryEligibilityAndMewOverrideRegularEncounters() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.encounterMisses = 3;
-  state.readingMinuteRemainder = 59;
-  state.lifetimeMinutes = 1199;
-  constexpr uint32_t birdDraws[] = {1, 0, 0, 0};
-  SequenceRandom birdSequence{birdDraws, std::size(birdDraws)};
-  pokemon::RandomSource birdRandom{&birdSequence, SequenceRandom::next};
-
-  pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, leader, 1, 75, pokemon::OwnedEvolutionNeeds{}, birdRandom);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 144);
-  CHECK(state.pendingEvents[0].level == 14);
-  CHECK(state.pendingEvents[0].gender == pokemon::Gender::Genderless);
-
-  state.pendingEvents[0] = {};
-  state.dashboardNotice = pokemon::DashboardNotice::None;
-  state.encounterMisses = 3;
-  state.readingMinuteRemainder = 59;
-  state.lifetimeMinutes = 2999;
-  CHECK(pokemon::markSpecies(state.caughtSpecies, 144));
-  CHECK(pokemon::markSpecies(state.seenSpecies, 144));
-  CHECK(pokemon::markSpecies(state.caughtSpecies, 145));
-  CHECK(pokemon::markSpecies(state.seenSpecies, 145));
-  CHECK(pokemon::markSpecies(state.caughtSpecies, 146));
-  CHECK(pokemon::markSpecies(state.seenSpecies, 146));
-  constexpr uint32_t mewtwoDraws[] = {1, 0, 0};
-  SequenceRandom mewtwoSequence{mewtwoDraws, std::size(mewtwoDraws)};
-  pokemon::RandomSource mewtwoRandom{&mewtwoSequence, SequenceRandom::next};
-  result = pokemon::applyCreditedMinutes(state, leader, 1, 95, pokemon::OwnedEvolutionNeeds{}, mewtwoRandom);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 150);
-  CHECK(state.pendingEvents[0].level == 18);
-
-  state.pendingEvents[0] = {};
-  state.dashboardNotice = pokemon::DashboardNotice::None;
-  state.encounterMisses = 3;
-  state.readingMinuteRemainder = 59;
-  CHECK(pokemon::markSpecies(state.caughtSpecies, 150));
-  CHECK(pokemon::markSpecies(state.seenSpecies, 150));
-  constexpr uint32_t duplicateDraws[] = {1, 0, 3, 0};
-  SequenceRandom duplicateSequence{duplicateDraws, std::size(duplicateDraws)};
-  pokemon::RandomSource duplicateRandom{&duplicateSequence, SequenceRandom::next};
-  result = pokemon::applyCreditedMinutes(state, leader, 1, 95, pokemon::OwnedEvolutionNeeds{}, duplicateRandom);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 150);
-  CHECK(duplicateSequence.index == std::size(duplicateDraws));
-
-  state.pendingEvents[0] = {};
-  state.dashboardNotice = pokemon::DashboardNotice::None;
-  state.encounterMisses = 3;
-  state.readingMinuteRemainder = 59;
-  for (uint16_t speciesId = 1; speciesId <= 150; ++speciesId) {
-    CHECK(pokemon::markSpecies(state.seenSpecies, speciesId));
-    CHECK(pokemon::markSpecies(state.caughtSpecies, speciesId));
+TEST(PokemonGame, ReleaseFromBoxKeepsPokedexAndOrder) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_FALSE(releaseFromBox(s, 0));
+  const uint16_t ids[] = {19, 25, 133};
+  for (uint16_t id : ids) {
+    ASSERT_TRUE(createRecord(s.box.members[s.box.count++], id, 9, low));
+    markSpecies(s.seen, id);
+    markSpecies(s.caught, id);
   }
-  constexpr uint32_t mewDraws[] = {1, 0};
-  SequenceRandom mewSequence{mewDraws, std::size(mewDraws)};
-  pokemon::RandomSource mewRandom{&mewSequence, SequenceRandom::next};
-  result = pokemon::applyCreditedMinutes(state, leader, 1, 95, pokemon::OwnedEvolutionNeeds{}, mewRandom);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Encounter);
-  CHECK(state.pendingEvents[0].speciesId == 151);
-  CHECK(state.pendingEvents[0].level == 18);
-  CHECK(mewSequence.index == std::size(mewDraws));
+  const auto seen = s.seen, caught = s.caught;
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(releaseFromBox(s, 1));
+  EXPECT_EQ(s.box.count, 3);
+  s.savedBattle.kind = BattleKind::None;
+  EXPECT_FALSE(releaseFromBox(s, 3));
+  EXPECT_FALSE(releaseFromBox(s, UINT8_MAX));
+  ASSERT_TRUE(releaseFromBox(s, 1));
+  ASSERT_EQ(s.box.count, 2);
+  EXPECT_EQ(s.box.members[0].speciesId, 19);
+  EXPECT_EQ(s.box.members[1].speciesId, 133);
+  EXPECT_EQ(s.box.members[2].speciesId, 0);
+  EXPECT_EQ(s.party.count, 1);
+  EXPECT_EQ(s.seen, seen);
+  EXPECT_EQ(s.caught, caught);
+  ASSERT_TRUE(releaseFromBox(s, 1));
+  ASSERT_TRUE(releaseFromBox(s, 0));
+  EXPECT_FALSE(releaseFromBox(s, 0));
+}
+TEST(PokemonGame, MedicineOutsideBattle) {
+  auto state = std::make_unique<PokemonState>();
+  auto& s = *state;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  auto& p = s.party.members[0];
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  p.hp = 0;
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  p.hp = recordMaxHp(p) - 1;
+  s.savedBattle.kind = BattleKind::Road;
+  EXPECT_FALSE(heal(s, BagItem::Potion, 0));
+  s.savedBattle.kind = BattleKind::None;
+  EXPECT_FALSE(heal(s, BagItem::PokeBall, 0));
+  EXPECT_EQ(s.bag[BagItem::Potion], 2);
+  ASSERT_TRUE(heal(s, BagItem::Potion, 0));
+  EXPECT_EQ(p.hp, recordMaxHp(p));
+  EXPECT_EQ(s.bag[BagItem::Potion], 1);
+  p.status = Ailment::Burn;
+  s.bag[BagItem::FullRestore] = 1;
+  ASSERT_TRUE(heal(s, BagItem::FullRestore, 0));
+  EXPECT_EQ(p.status, Ailment::None);
+  // Revive works only on fainted Pokemon and restores half max HP (min 1) while clearing status.
+  s.bag[BagItem::Revive] = 1;
+  EXPECT_FALSE(heal(s, BagItem::Revive, 0));
+  p.hp = 0;
+  p.status = Ailment::Poison;
+  ASSERT_TRUE(heal(s, BagItem::Revive, 0));
+  EXPECT_EQ(p.hp, std::max<uint16_t>(1, recordMaxHp(p) / 2));
+  EXPECT_EQ(p.status, Ailment::None);
+  EXPECT_EQ(s.bag[BagItem::Revive], 0);
+  // Full Heal cures any status on conscious Pokemon only.
+  s.bag[BagItem::FullHeal] = 1;
+  EXPECT_FALSE(heal(s, BagItem::FullHeal, 0));
+  p.status = Ailment::Paralysis;
+  p.hp = 0;
+  EXPECT_FALSE(heal(s, BagItem::FullHeal, 0));
+  p.hp = recordMaxHp(p);
+  ASSERT_TRUE(heal(s, BagItem::FullHeal, 0));
+  EXPECT_EQ(p.status, Ailment::None);
+  EXPECT_EQ(s.bag[BagItem::FullHeal], 0);
+}
+TEST(PokemonGame, StoneSwapFlyAndForfeit) {
+  PokemonState s;
+  startNewGame(s, 25, low);
+  EXPECT_FALSE(evolvePokemon(s, 0, EvolutionItem::ThunderStone));
+  s.bag.counts[3] = 1;
+  ASSERT_TRUE(evolvePokemon(s, 0, EvolutionItem::ThunderStone));
+  EXPECT_EQ(s.bag.counts[3], 0);
+  EXPECT_EQ(s.party.members[0].speciesId, 26);
+  createRecord(s.box.members[0], 4, 12, low);
+  s.box.count = 1;
+  applyCreditedMinutes(s, 120, low);
+  s.savedBattle.kind = BattleKind::League;
+  s.savedBattle.gymIndex = 13;
+  s.gauntletRound = 4;
+  EXPECT_FALSE(swapPartyWithBox(s, 0, 0));
+  EXPECT_FALSE(flyToArea(s, 0));
+  EXPECT_TRUE(forfeitSavedBattle(s));
+  EXPECT_EQ(s.gauntletRound, 0);
+  EXPECT_FALSE(forfeitSavedBattle(s));
+  ASSERT_TRUE(swapPartyWithBox(s, 0, 0));
+  EXPECT_EQ(s.party.members[0].speciesId, 4);
+  EXPECT_EQ(s.box.members[0].speciesId, 26);
+  EXPECT_TRUE(flyToArea(s, 0));
+  EXPECT_TRUE(s.map.camping);
+  EXPECT_TRUE(flyToArea(s, s.map.highestUnlockedArea));
+  EXPECT_FALSE(s.map.camping);
+}
+TEST(PokemonGame, EvolutionSafetyGrantsDamagingMoveWithoutOverwriting) {
+  // Harden-only Metapod evolving into Butterfree past level 10 should get Confusion in an empty slot.
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 1, low));
+  auto& metapod = s.party.members[0];
+  metapod = {};
+  metapod.speciesId = 11;
+  metapod.level = 12;
+  metapod.totalXp = xpRequired(12);
+  metapod.gender = Gender::Male;
+  metapod.hp = recordMaxHp(metapod);
+  metapod.moves[0] = {106, moveData(106)->pp};  // Harden only
+  ASSERT_TRUE(evolvePokemon(s, 0));
+  EXPECT_EQ(s.party.members[0].speciesId, 12);
+  bool hasDamage = false;
+  for (const auto& m : s.party.members[0].moves) {
+    if (const auto* data = moveData(m.moveId); data && data->power > 0) hasDamage = true;
+  }
+  EXPECT_TRUE(hasDamage);
+  EXPECT_EQ(s.party.members[0].moves[0].moveId, 106);
+
+  // Teleport-only Abra with 4 non-damaging moves evolving into Kadabra should queue a damaging pendingMove.
+  auto& abra = s.party.members[0];
+  abra = {};
+  abra.speciesId = 63;
+  abra.level = 20;
+  abra.totalXp = xpRequired(20);
+  abra.gender = Gender::Male;
+  abra.hp = recordMaxHp(abra);
+  abra.moves[0] = {100, moveData(100)->pp};  // Teleport
+  abra.moves[1] = {106, moveData(106)->pp};  // Harden
+  abra.moves[2] = {45, moveData(45)->pp};    // Growl
+  abra.moves[3] = {39, moveData(39)->pp};    // Tail Whip
+  ASSERT_TRUE(evolvePokemon(s, 0));
+  EXPECT_EQ(s.party.members[0].speciesId, 64);
+  EXPECT_EQ(s.party.members[0].moves[0].moveId, 100);
+  const uint8_t pending = waitingMove(s.party.members[0]);
+  ASSERT_NE(pending, 0);
+  EXPECT_GT(moveData(pending)->power, 0);
+}
+TEST(PokemonGame, PreStarterMinutesAreIgnored) {
+  PokemonState s;
+  EXPECT_TRUE(applyCreditedMinutes(s, UINT32_MAX, {}));
+  EXPECT_EQ(s.bankedMinutes, 0U);
+  s.bankedMinutes = 500;
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  EXPECT_EQ(s.bankedMinutes, 0U);
+  EXPECT_EQ(s.readingMinutes, 0U);
+}
+TEST(PokemonGame, QueueEvictionProtectsLegendariesAndDuplicatesEvictFirst) {
+  // 1. Caught legendary is NOT evicted by an incoming non-legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};  // Articuno (Legendary)
+    s.wild[1] = {30, 5, Gender::Female};
+    s.wild[2] = {31, 5, Gender::Female};
+    s.wild[3] = {32, 5, Gender::Male};
+    markSpecies(s.caught, 144);
+    applyCreditedMinutes(s, 15, low);  // Rolls uncaught 16 (Pidgey)
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 30);
+    EXPECT_EQ(s.wild[2].speciesId, 31);
+    EXPECT_EQ(s.wild[3].speciesId, 32);
+  }
+  // 2. Duplicate non-legendary is evicted when no caught non-legendary exists, even with caught legendary present.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {30, 5, Gender::Female};
+    s.wild[2] = {32, 5, Gender::Male};
+    s.wild[3] = {30, 6, Gender::Female};
+    markSpecies(s.caught, 144);
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 32);
+    EXPECT_EQ(s.wild[2].speciesId, 30);
+    EXPECT_EQ(s.wild[3].speciesId, 16);
+  }
+  // 3. Caught non-legendary takes priority over duplicate non-legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {30, 5, Gender::Female};
+    s.wild[1] = {30, 6, Gender::Female};
+    s.wild[2] = {32, 5, Gender::Male};
+    s.wild[3] = {33, 5, Gender::Male};
+    markSpecies(s.caught, 32);
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 30);
+    EXPECT_EQ(s.wild[1].speciesId, 30);
+    EXPECT_EQ(s.wild[2].speciesId, 33);
+    EXPECT_EQ(s.wild[3].speciesId, 16);
+  }
+  // 4. Incoming legendary (Mewtwo) can evict an uncaught non-legendary when none are caught or duplicate.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {30, 50, Gender::Female};
+    s.wild[2] = {31, 50, Gender::Female};
+    s.wild[3] = {32, 50, Gender::Male};
+    applyCreditedMinutes(s, 15, low);  // Rolls Mewtwo (150) at Cerulean Cave
+    EXPECT_EQ(s.wildCount, WILD_CAPACITY);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 31);
+    EXPECT_EQ(s.wild[2].speciesId, 32);
+    EXPECT_EQ(s.wild[3].speciesId, 150);
+  }
+  // 5. All uncaught legendaries refuse eviction even for an incoming legendary.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    toggleCamp(s);
+    s.wildCount = WILD_CAPACITY;
+    s.wild[0] = {144, 50, Gender::Genderless};
+    s.wild[1] = {145, 50, Gender::Genderless};
+    s.wild[2] = {146, 50, Gender::Genderless};
+    s.wild[3] = {150, 70, Gender::Genderless};
+    for (int id = 1; id <= 150; ++id) {
+      if (id != 144 && id != 145 && id != 146 && id != 150) markSpecies(s.caught, id);
+    }
+    applyCreditedMinutes(s, 15, low);
+    EXPECT_EQ(s.wild[0].speciesId, 144);
+    EXPECT_EQ(s.wild[1].speciesId, 145);
+    EXPECT_EQ(s.wild[2].speciesId, 146);
+    EXPECT_EQ(s.wild[3].speciesId, 150);
+  }
+}
+TEST(PokemonGame, PartyNeedsRestAndRestInTown) {
+  PokemonState s;
+  EXPECT_FALSE(restInTown(s));  // No starter yet
+  ASSERT_TRUE(startNewGame(s, 4, low));
+  auto& p = s.party.members[0];
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  p.hp -= 1;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  p.status = Ailment::Poison;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_EQ(p.status, Ailment::None);
+  p.moves[0].currentPp -= 1;
+  EXPECT_TRUE(partyNeedsRest(s.party));
+  ASSERT_TRUE(restInTown(s));
+  EXPECT_FALSE(partyNeedsRest(s.party));
+  // Refused during paused battle, gauntlet, or outside a town.
+  p.hp = 1;
+  s.savedBattle.kind = BattleKind::Wild;
+  EXPECT_FALSE(restInTown(s));
+  s.savedBattle.kind = BattleKind::None;
+  s.map.area = s.map.highestUnlockedArea = 25;
+  s.gauntletRound = 1;
+  EXPECT_FALSE(restInTown(s));
+  s.gauntletRound = 0;
+  s.map.area = s.map.highestUnlockedArea = 1;  // Route 1
+  EXPECT_FALSE(restInTown(s));
+  EXPECT_EQ(p.hp, 1);
 }
 
-pokemon::PokemonState stateWithEncounter(const pokemon::PokemonRecord& leader) {
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.pendingEvents[0].kind = pokemon::PendingEventKind::Encounter;
-  state.pendingEvents[0].speciesId = 4;
-  state.pendingEvents[0].level = 6;
-  state.pendingEvents[0].gender = pokemon::Gender::Female;
-  CHECK(pokemon::markSpecies(state.seenSpecies, 4));
-  return state;
+TEST(PokemonGame, TownStarterGiftsBeforeGymAndAfterSurge) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+
+  // Cerulean City offers Bulbasaur Lv10 BEFORE beating Misty (battleProgress == 1).
+  s.battleProgress = 1;
+  s.map.area = s.map.highestUnlockedArea = 8;
+  auto info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 1);
+  EXPECT_EQ(info.level, 10);
+  auto claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 1);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_TRUE(claimed.joinedParty);
+  EXPECT_TRUE(isSpeciesMarked(s.caught, 1));
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);  // Charmander waits for Badge 2 (Route 24 after Misty).
+
+  // After beating Misty (fallback if storage was full on victory), Cerulean offers Charmander Lv10.
+  s.battleProgress = 2;
+  info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 4);
+  EXPECT_EQ(info.level, 10);
+  claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 4);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Vermilion City does NOT offer Squirtle before beating Lt. Surge.
+  s.battleProgress = 2;
+  s.map.area = s.map.highestUnlockedArea = 10;
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+  // Once Lt. Surge is beaten (fallback if storage was full on victory), Officer Jenny offers Squirtle Lv10.
+  s.battleProgress = 3;
+  info = availableTownGift(s);
+  EXPECT_EQ(info.speciesId, 7);
+  EXPECT_EQ(info.level, 10);
+  claimed = claimTownGift(s, low);
+  EXPECT_EQ(claimed.speciesId, 7);
+  EXPECT_EQ(claimed.level, 10);
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Celadon City does NOT offer a made-up starter gift.
+  s.map.area = s.map.highestUnlockedArea = 15;
+  EXPECT_EQ(availableTownGift(s).speciesId, 0);
+
+  // Picking Bulbasaur from Oak skips the Cerulean Bulbasaur gift.
+  PokemonState bulba;
+  ASSERT_TRUE(startNewGame(bulba, 1, low));
+  bulba.map.area = bulba.map.highestUnlockedArea = 8;
+  EXPECT_EQ(availableTownGift(bulba).speciesId, 0);
 }
 
-void catchCreatesOneAppendAndPassCreatesNone() {
-  const pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithEncounter(leader);
-  pokemon::RecordMutation mutation{};
-  mutation.requestedRecordId = 42;
-
-  CHECK(pokemon::resolveEncounter(state, leader, pokemon::EncounterChoice::Catch, "Ember", mutation));
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Append);
-  CHECK(mutation.record.recordId == 42);
-  CHECK(mutation.record.speciesId == 4);
-  CHECK(mutation.record.totalXp == 68);
-  CHECK(mutation.record.caughtLevel == 6);
-  CHECK(mutation.record.gender == pokemon::Gender::Female);
-  CHECK(mutation.record.origin == pokemon::Origin::Caught);
-  CHECK(std::string_view(mutation.record.nickname.data()) == "Ember");
-  CHECK(state.partyRecordIds[1] == 42);
-  CHECK(pokemon::isSpeciesMarked(state.caughtSpecies, 4));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  state = stateWithEncounter(leader);
-  const pokemon::PokemonState beforeInvalidNickname = state;
-  mutation = {};
-  mutation.requestedRecordId = 43;
-  CHECK(!pokemon::resolveEncounter(state, leader, pokemon::EncounterChoice::Catch, "123456789012345678901234567890123",
-                                   mutation));
-  CHECK(state == beforeInvalidNickname);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::None);
-
-  state = stateWithEncounter(leader);
-  mutation = {};
-  CHECK(pokemon::resolveEncounter(state, leader, pokemon::EncounterChoice::Pass, nullptr, mutation));
-  CHECK(mutation.kind == pokemon::RecordMutationKind::None);
-  CHECK(!pokemon::isSpeciesMarked(state.caughtSpecies, 4));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
+TEST(PokemonGame, RouteTrainersPaceByProgressAndIncludeTowerRockets) {
+  // Victory Road (225 min, 4 trainers) queues trainers evenly at 45, 90, 135, 180 min.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 8;
+    s.map.area = s.map.highestUnlockedArea = 24;  // Victory Road
+    applyCreditedMinutes(s, 40, low);
+    EXPECT_EQ(s.trainerCount, 0);  // Not yet at 45 min milestone
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 38);
+    s.defeatedTrainers |= (uint64_t{1} << 38);
+    dismissRoadTrainer(s, 0);
+    applyCreditedMinutes(s, 30, low);
+    EXPECT_EQ(s.trainerCount, 0);  // 80 min < 90 min
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 39);
+  }
+  // Pokemon Tower (90 min, 5 trainers: 3 Channelers + 2 Rocket Grunts) paces at 15, 30, 45, 60, 75 min.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 3;
+    s.map.area = s.map.highestUnlockedArea = 13;  // Pokemon Tower
+    // Mark the 3 Channelers (20..22) defeated and advance to 60m -> Rocket Grunt #42 appears.
+    s.defeatedTrainers |= (uint64_t{1} << 20) | (uint64_t{1} << 21) | (uint64_t{1} << 22);
+    applyCreditedMinutes(s, 50, low);
+    EXPECT_EQ(s.trainerCount, 0);
+    applyCreditedMinutes(s, 10, low);
+    ASSERT_EQ(s.trainerCount, 1);
+    EXPECT_EQ(s.trainers[0].trainerId, 42);
+    EXPECT_EQ(s.trainers[0].trainerClass, TrainerClass::RocketGrunt);
+    applyCreditedMinutes(s, 20, low);
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[1].trainerId, 43);
+    EXPECT_EQ(s.trainers[1].trainerClass, TrainerClass::RocketGrunt);
+  }
 }
 
-void fullPartyCatchLeavesTheNewRecordForPcStorage() {
-  const pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithEncounter(leader);
-  state.partyRecordIds = {7, 8, 9, 10, 11, 12};
-  const auto partyBefore = state.partyRecordIds;
-  pokemon::RecordMutation mutation{};
-  mutation.requestedRecordId = 99;
-  CHECK(pokemon::resolveEncounter(state, leader, pokemon::EncounterChoice::Catch, nullptr, mutation));
-  CHECK(state.partyRecordIds == partyBefore);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Append);
-  CHECK(mutation.record.recordId == 99);
+TEST(PokemonGame, RenameRelearnMoveAndReusableTmCase) {
+  PokemonState s;
+  ASSERT_TRUE(startNewGame(s, 25, low));
+  ASSERT_TRUE(renamePokemon(s, 0, "Sparky"));
+  EXPECT_STREQ(s.party.members[0].nickname, "Sparky");
+  ASSERT_TRUE(renamePokemon(s, 0, ""));
+  EXPECT_STREQ(s.party.members[0].nickname, "");
+
+  // Box capacity is 240 (12 Gen 1 boxes of 20).
+  EXPECT_EQ(BOX_SIZE, 240);
+  ASSERT_TRUE(createRecord(s.box.members[0], 6, 36, low));  // Charizard
+  s.box.count = 1;
+  ASSERT_TRUE(renameBoxPokemon(s, 0, "Blaze"));
+  EXPECT_STREQ(s.box.members[0].nickname, "Blaze");
+
+  // Relearn a skipped move from learnset.
+  auto& p = s.party.members[0];
+  p.level = 20;
+  p.totalXp = xpRequired(20);
+  uint8_t list[16]{};
+  const uint8_t n = relearnableMoves(p, list, 16);
+  ASSERT_GT(n, 0);
+  const uint8_t targetMove = list[0];
+  ASSERT_TRUE(relearnMove(s, 0, targetMove, 0));
+  bool found = false;
+  for (const auto& m : p.moves) {
+    if (m.moveId == targetMove) found = true;
+  }
+  EXPECT_TRUE(found);
+  EXPECT_FALSE(relearnMove(s, 0, targetMove, 0));  // Already known
+
+  // Reusable TM Case: 55 Yellow TMs/HMs unlocked by badges.
+  EXPECT_EQ(tmCount(), 55);
+  EXPECT_EQ(unlockedTmCount(0), 0);
+  EXPECT_EQ(unlockedTmCount(8), 55);
+  // TM24 Thunderbolt is index 23, unlocked at Badge 3.
+  ASSERT_STREQ(tmData(23)->code, "TM24");
+  EXPECT_EQ(tmData(23)->moveId, 85);
+  EXPECT_TRUE(canSpeciesLearnTm(25, 23));  // Pikachu learns Thunderbolt
+  EXPECT_FALSE(canSpeciesLearnTm(1, 23));  // Bulbasaur cannot learn Thunderbolt
+  EXPECT_FALSE(teachTm(s, 0, 23, 0));      // Locked at 0 badges
+  s.battleProgress = 3;
+  ASSERT_TRUE(teachTm(s, 0, 23, 0));  // Teaches cleanly once Badge 3 earned
+  // Reusable: another Pikachu can also learn TM24!
+  ASSERT_TRUE(createRecord(s.party.members[1], 25, 10, low));
+  s.party.count = 2;
+  ASSERT_TRUE(teachTm(s, 1, 23, 0));
+  // Yellow Charizard learns HM02 FLY (index 51, Badge 4).
+  ASSERT_STREQ(tmData(51)->code, "HM02");
+  EXPECT_TRUE(canSpeciesLearnTm(6, 51));
 }
 
-void resolvingABlockingEncounterWaitsForTheNextLevel() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::xpRequired(17) - 1U;
-  pokemon::PokemonState state = stateWithEncounter(bulbasaur);
-  pokemon::RecordMutation mutation{};
-
-  CHECK(pokemon::resolveEncounter(state, bulbasaur, pokemon::EncounterChoice::Pass, nullptr, mutation));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  const pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].speciesId == 2);
-}
-
-void acknowledgingABlockingItemWaitsForTheNextLevel() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::xpRequired(17) - 1U;
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  state.pendingEvents[0].kind = pokemon::PendingEventKind::Item;
-  state.pendingEvents[0].item = pokemon::EvolutionItem::MoonStone;
-  state.dashboardNotice = pokemon::DashboardNotice::ItemFound;
-
-  CHECK(pokemon::acknowledgeItem(state, bulbasaur));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  const pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].speciesId == 2);
-}
-
-void levelEvolutionPromptsOnceAndCanBeConfirmedOrBlocked() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = 287;
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  pokemon::RandomSource random{nullptr, chooseLast};
-
-  pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 31, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].recordId == bulbasaur.recordId);
-  CHECK(state.pendingEvents[0].speciesId == 2);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::WhatsThis);
-
-  pokemon::RecordMutation mutation{};
-  CHECK(pokemon::resolveEvolution(state, bulbasaur, pokemon::EvolutionChoice::Evolve, mutation));
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-  CHECK(mutation.record.speciesId == 2);
-  CHECK(bulbasaur.speciesId == 2);
-  CHECK(pokemon::isSpeciesMarked(state.caughtSpecies, 2));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = 287;
-  bulbasaur.flags = pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled);
-  state = stateWithLeader(bulbasaur);
-  result = pokemon::applyCreditedMinutes(state, bulbasaur, 31, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-}
-
-void reenablingPromptsWaitsForTheNextLevel() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::xpRequired(17) - 1U;
-  bulbasaur.flags = pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled);
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  pokemon::RecordMutation mutation{};
-
-  CHECK(pokemon::setEvolutionPrompts(state, bulbasaur, true, mutation));
-  CHECK((bulbasaur.flags & pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled)) == 0);
-  CHECK(mutation.requestedRecordId == bulbasaur.recordId);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  const pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-  CHECK(state.pendingEvents[0].speciesId == 2);
-
-  mutation = {};
-  CHECK(pokemon::setEvolutionPrompts(state, bulbasaur, false, mutation));
-  CHECK((bulbasaur.flags & pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled)) != 0);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-}
-
-void levelHundredDoesNotCatchUpOrChainLevelEvolutions() {
-  pokemon::PokemonRecord bulbasaur = leaderAtLevelFive();
-  bulbasaur.speciesId = 1;
-  bulbasaur.totalXp = pokemon::MAXIMUM_TOTAL_XP;
-  bulbasaur.flags = pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled);
-  pokemon::PokemonState state = stateWithLeader(bulbasaur);
-  pokemon::RecordMutation mutation{};
-
-  CHECK(pokemon::setEvolutionPrompts(state, bulbasaur, true, mutation));
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  state.pendingEvents[0].kind = pokemon::PendingEventKind::Evolution;
-  state.pendingEvents[0].recordId = bulbasaur.recordId;
-  state.pendingEvents[0].speciesId = 2;
-  state.dashboardNotice = pokemon::DashboardNotice::WhatsThis;
-  mutation = {};
-  CHECK(pokemon::resolveEvolution(state, bulbasaur, pokemon::EvolutionChoice::Evolve, mutation));
-  CHECK(bulbasaur.speciesId == 2);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-
-  const pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-  const pokemon::CreditResult result =
-      pokemon::applyCreditedMinutes(state, bulbasaur, 1, 10, pokemon::OwnedEvolutionNeeds{}, random);
-  CHECK(result.currentLevel == 100);
-  CHECK(result.generatedEvent == pokemon::PendingEventKind::None);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-}
-
-void promptTogglePreservesAnUnrelatedPendingEvent() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  leader.flags = pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled);
-  pokemon::PokemonState state = stateWithEncounter(leader);
-  const pokemon::PendingEvent pendingBefore = state.pendingEvents[0];
-  pokemon::RecordMutation mutation{};
-
-  CHECK(pokemon::setEvolutionPrompts(state, leader, true, mutation));
-  CHECK((leader.flags & pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled)) == 0);
-  CHECK(state.pendingEvents[0] == pendingBefore);
-
-  mutation = {};
-  CHECK(pokemon::setEvolutionPrompts(state, leader, false, mutation));
-  CHECK((leader.flags & pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled)) != 0);
-  CHECK(state.pendingEvents[0] == pendingBefore);
-}
-
-void disablingPromptsRemovesOnlyMatchingQueuedEvolutions() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  const pokemon::PendingEvent encounter{
-      0, 4, 6, pokemon::Gender::Female, pokemon::EvolutionItem::None, pokemon::PendingEventKind::Encounter};
-  const pokemon::PendingEvent evolution{leader.recordId,
-                                        26,
-                                        0,
-                                        pokemon::Gender::Unknown,
-                                        pokemon::EvolutionItem::None,
-                                        pokemon::PendingEventKind::Evolution};
-  const pokemon::PendingEvent item{
-      0, 0, 0, pokemon::Gender::Unknown, pokemon::EvolutionItem::ThunderStone, pokemon::PendingEventKind::Item};
-  state.pendingEvents = {encounter, evolution, item};
-  state.dashboardNotice = pokemon::DashboardNotice::NewPokemon;
-  pokemon::RecordMutation mutation{};
-
-  CHECK(pokemon::setEvolutionPrompts(state, leader, false, mutation));
-  CHECK(pokemon::pendingEventCount(state) == 2);
-  CHECK(state.pendingEvents[0] == encounter);
-  CHECK(state.pendingEvents[1] == item);
-  CHECK(state.dashboardNotice == pokemon::DashboardNotice::NewPokemon);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-}
-
-void rejectedPromptToggleDoesNotPartiallyMutate() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  leader.flags = pokemon::recordFlag(pokemon::RecordFlag::EvolutionPromptsDisabled);
-  pokemon::PokemonState state = stateWithLeader(leader);
-  pokemon::RecordMutation mutation{};
-  mutation.requestedRecordId = 99;
-  mutation.record = leaderAtLevelFive();
-  mutation.kind = pokemon::RecordMutationKind::Append;
-  const pokemon::PokemonRecord leaderBefore = leader;
-  const pokemon::PokemonState stateBefore = state;
-  const pokemon::RecordMutation mutationBefore = mutation;
-
-  CHECK(!pokemon::setEvolutionPrompts(state, leader, true, mutation));
-  CHECK(leader == leaderBefore);
-  CHECK(state == stateBefore);
-  CHECK(mutation.requestedRecordId == mutationBefore.requestedRecordId);
-  CHECK(mutation.record == mutationBefore.record);
-  CHECK(mutation.kind == mutationBefore.kind);
-}
-
-void everyLevelEvolutionQueuesAtItsThreshold() {
-  size_t checked = 0;
-  for (uint16_t speciesId = 1; speciesId <= pokemon::KANTO_SPECIES_COUNT; ++speciesId) {
-    for (const pokemon::EvolutionRule& rule : pokemon::evolutionsFor(speciesId)) {
-      if (rule.trigger != pokemon::EvolutionTrigger::Level) continue;
-      pokemon::PokemonRecord record = leaderAtLevelFive();
-      record.speciesId = speciesId;
-      record.totalXp = pokemon::xpRequired(rule.minimumLevel) - 1U;
-      record.gender = validGenderForSpecies(speciesId);
-      pokemon::PokemonState state = stateWithLeader(record);
-      pokemon::RandomSource random{nullptr, rejectUnexpectedDraw};
-
-      const pokemon::CreditResult result =
-          pokemon::applyCreditedMinutes(state, record, 1, 0, pokemon::OwnedEvolutionNeeds{}, random);
-      CHECK(result.status == pokemon::CreditStatus::Applied);
-      CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::Evolution);
-      CHECK(state.pendingEvents[0].speciesId == rule.targetSpeciesId);
-      pokemon::RecordMutation mutation{};
-      CHECK(pokemon::resolveEvolution(state, record, pokemon::EvolutionChoice::Evolve, mutation));
-      CHECK(record.speciesId == rule.targetSpeciesId);
-      CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-      CHECK(mutation.requestedRecordId == record.recordId);
-      CHECK(mutation.record.speciesId == rule.targetSpeciesId);
-      CHECK(pokemon::isSpeciesMarked(state.seenSpecies, rule.targetSpeciesId));
-      CHECK(pokemon::isSpeciesMarked(state.caughtSpecies, rule.targetSpeciesId));
-      ++checked;
+TEST(PokemonGame, TrainerBacklogDrainsLegendariesDedupeAndNoDuplicatePendingMoves) {
+  // I2: A long reading session on a multi-trainer route drains all passed undefeated trainers as queue slots open.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 25, low));
+    s.battleProgress = 8;
+    s.map.area = s.map.highestUnlockedArea = MAP_VICTORY_ROAD;  // 4 trainers at 45, 90, 135, 180
+    applyCreditedMinutes(s, 190, low);                          // Passes all 4 milestones; queue fills to 2
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[0].trainerId, 38);
+    EXPECT_EQ(s.trainers[1].trainerId, 39);
+    s.defeatedTrainers |= (uint64_t{1} << 38) | (uint64_t{1} << 39);
+    dismissRoadTrainer(s, 0);
+    dismissRoadTrainer(s, 0);
+    applyCreditedMinutes(s, 1, low);  // Next minute drains milestones 3 & 4 (#40, #41)
+    ASSERT_EQ(s.trainerCount, 2);
+    EXPECT_EQ(s.trainers[0].trainerId, 40);
+    EXPECT_EQ(s.trainers[1].trainerId, 41);
+  }
+  // I4: A legendary species is never queued twice in s.wild.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    s.battleProgress = CHAMPION_GYM_INDEX;
+    ASSERT_TRUE(flyToArea(s, MAP_CERULEAN_CAVE));
+    applyCreditedMinutes(s, 30, low);  // 3 checks, all roll Mewtwo on low rng -> only 1 Mewtwo queued!
+    int mewtwoCount = 0;
+    for (uint8_t i = 0; i < s.wildCount; ++i) {
+      if (s.wild[i].speciesId == 150) ++mewtwoCount;
+    }
+    EXPECT_EQ(mewtwoCount, 1);
+  }
+  // I5: Relearning or teaching a TM that matches a pending move clears its pending bit so resolveMove never duplicates.
+  {
+    PokemonState s;
+    ASSERT_TRUE(startNewGame(s, 1, low));
+    auto& p = s.party.members[0];
+    grantXp(p, xpRequired(27) - p.totalXp);
+    const uint8_t pending = waitingMove(p);
+    ASSERT_NE(pending, 0);
+    ASSERT_TRUE(relearnMove(s, 0, pending, 0));
+    EXPECT_NE(waitingMove(p), pending);  // Pending bit cleared immediately!
+    // Ensure no move appears twice in p.moves.
+    for (size_t i = 0; i < BATTLE_MOVE_SLOTS; ++i) {
+      for (size_t j = i + 1; j < BATTLE_MOVE_SLOTS; ++j) {
+        if (p.moves[i].moveId) {
+          EXPECT_NE(p.moves[i].moveId, p.moves[j].moveId);
+        }
+      }
     }
   }
-  CHECK(checked == 52);
 }
-
-void everyItemEvolutionConsumesExactlyOneItem() {
-  struct ItemEvolutionCase {
-    uint16_t source;
-    uint16_t target;
-    pokemon::EvolutionItem item;
-  };
-  constexpr ItemEvolutionCase cases[] = {
-      {25, 26, pokemon::EvolutionItem::ThunderStone},   {30, 31, pokemon::EvolutionItem::MoonStone},
-      {33, 34, pokemon::EvolutionItem::MoonStone},      {35, 36, pokemon::EvolutionItem::MoonStone},
-      {37, 38, pokemon::EvolutionItem::FireStone},      {39, 40, pokemon::EvolutionItem::MoonStone},
-      {44, 45, pokemon::EvolutionItem::LeafStone},      {58, 59, pokemon::EvolutionItem::FireStone},
-      {61, 62, pokemon::EvolutionItem::WaterStone},     {64, 65, pokemon::EvolutionItem::LinkCable},
-      {67, 68, pokemon::EvolutionItem::LinkCable},      {70, 71, pokemon::EvolutionItem::LeafStone},
-      {75, 76, pokemon::EvolutionItem::LinkCable},      {90, 91, pokemon::EvolutionItem::WaterStone},
-      {93, 94, pokemon::EvolutionItem::LinkCable},      {102, 103, pokemon::EvolutionItem::LeafStone},
-      {120, 121, pokemon::EvolutionItem::WaterStone},   {133, 134, pokemon::EvolutionItem::WaterStone},
-      {133, 135, pokemon::EvolutionItem::ThunderStone}, {133, 136, pokemon::EvolutionItem::FireStone},
-  };
-
-  for (const ItemEvolutionCase& itemCase : cases) {
-    pokemon::PokemonRecord record = leaderAtLevelFive();
-    record.speciesId = itemCase.source;
-    record.gender = validGenderForSpecies(itemCase.source);
-    pokemon::PokemonState state{};
-    const size_t itemIndex = static_cast<size_t>(itemCase.item) - 1U;
-    state.itemCounts[itemIndex] = 1;
-    pokemon::RecordMutation mutation{};
-    CHECK(pokemon::useEvolutionItem(state, record, itemCase.item, mutation));
-    CHECK(record.speciesId == itemCase.target);
-    CHECK(state.itemCounts[itemIndex] == 0);
-    CHECK(mutation.kind == pokemon::RecordMutationKind::Replace);
-    CHECK(mutation.requestedRecordId == record.recordId);
-    CHECK(mutation.record.speciesId == itemCase.target);
-    CHECK(pokemon::isSpeciesMarked(state.caughtSpecies, itemCase.target));
-  }
-}
-
-void rejectedInputsAndCancelledEvolutionDoNotPartiallyMutate() {
-  pokemon::PokemonRecord leader = leaderAtLevelFive();
-  pokemon::PokemonState state = stateWithLeader(leader);
-  state.readingMinuteRemainder = 59;
-  const pokemon::PokemonRecord leaderBefore = leader;
-  const pokemon::PokemonState stateBefore = state;
-  const pokemon::RandomSource unavailableRandom{};
-  const pokemon::CreditResult rejected =
-      pokemon::applyCreditedMinutes(state, leader, 1, 10, pokemon::OwnedEvolutionNeeds{}, unavailableRandom);
-  CHECK(rejected.status == pokemon::CreditStatus::Rejected);
-  CHECK(leader == leaderBefore);
-  CHECK(state == stateBefore);
-
-  state = stateWithEncounter(leader);
-  const pokemon::PokemonState encounterBefore = state;
-  pokemon::RecordMutation mutation{};
-  CHECK(!pokemon::resolveEncounter(state, leader, static_cast<pokemon::EncounterChoice>(99), nullptr, mutation));
-  CHECK(state == encounterBefore);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::None);
-
-  leader.speciesId = 1;
-  leader.totalXp = pokemon::xpRequired(16);
-  state = stateWithLeader(leader);
-  state.pendingEvents[0].kind = pokemon::PendingEventKind::Evolution;
-  state.pendingEvents[0].recordId = leader.recordId;
-  state.pendingEvents[0].speciesId = 2;
-  state.dashboardNotice = pokemon::DashboardNotice::WhatsThis;
-  CHECK(pokemon::resolveEvolution(state, leader, pokemon::EvolutionChoice::Cancel, mutation));
-  CHECK(leader.speciesId == 1);
-  CHECK(state.pendingEvents[0].kind == pokemon::PendingEventKind::None);
-  CHECK(mutation.kind == pokemon::RecordMutationKind::None);
-}
-
 }  // namespace
-
-int main() {
-  collectionActionsExcludeOperationsThatCannotSucceed();
-  creditedMinutesAdvanceLeaderAndReadingCounters();
-  creditClampsAndRejectsInvalidCallsWithoutMutation();
-  fifteenMinuteCheckUsesFortyPercentEncounterChance();
-  fourthEncounterCheckIsForcedAndCreatesOnlyOneEvent();
-  fullQueueCreditsReadingAndPrimesGuaranteesWithoutRolling();
-  oneBoundaryQueuesItemEncounterAndEvolutionInOrder();
-  resolvingEventsPopsOnlyTheFrontAndRefreshesTheNotice();
-  encounterDueWithLevelGainQueuesEncounterBeforeEvolution();
-  forcedItemWithLevelGainQueuesItemBeforeEvolution();
-  multiHourCreditUsesLifetimeAtEachHourlyBoundary();
-  progressBandsGateStagesAndEncounterLevels();
-  everyEligibleRegularEncounterWeightIntervalSelectsItsSpecies();
-  itemRollAndPityPreferAnOwnedEvolutionNeed();
-  saturatedItemsDoNotRejectReadingCredit();
-  legendaryEligibilityAndMewOverrideRegularEncounters();
-  catchCreatesOneAppendAndPassCreatesNone();
-  fullPartyCatchLeavesTheNewRecordForPcStorage();
-  resolvingABlockingEncounterWaitsForTheNextLevel();
-  acknowledgingABlockingItemWaitsForTheNextLevel();
-  levelEvolutionPromptsOnceAndCanBeConfirmedOrBlocked();
-  reenablingPromptsWaitsForTheNextLevel();
-  levelHundredDoesNotCatchUpOrChainLevelEvolutions();
-  promptTogglePreservesAnUnrelatedPendingEvent();
-  disablingPromptsRemovesOnlyMatchingQueuedEvolutions();
-  rejectedPromptToggleDoesNotPartiallyMutate();
-  everyLevelEvolutionQueuesAtItsThreshold();
-  everyItemEvolutionConsumesExactlyOneItem();
-  rejectedInputsAndCancelledEvolutionDoNotPartiallyMutate();
-  return failures == 0 ? 0 : 1;
-}

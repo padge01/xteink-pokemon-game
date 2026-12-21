@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REVISION = "837b3642001d4853249114d2b5601d46e1004a45"
-PROVENANCE = f"# PokeAPI api-data revision {REVISION}"
+PROVENANCE = f"# PokeAPI api-data revision {REVISION}; Gen 1 corrections checked with @pkmn/dex 0.11.3"
 HEADERS = (
     "id",
     "name",
@@ -40,9 +40,6 @@ TYPES = {
     "Rock",
     "Ghost",
     "Dragon",
-    "Dark",
-    "Steel",
-    "Fairy",
 }
 STAGES = {"Base", "Middle", "Final"}
 ACQUISITIONS = {"Wild", "EvolutionOnly", "Legendary", "Special"}

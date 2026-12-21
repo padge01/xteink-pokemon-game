@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <span>
 
 #include "PokemonTypes.h"
 
@@ -24,9 +23,6 @@ enum class PokemonType : uint8_t {
   Rock,
   Ghost,
   Dragon,
-  Dark,
-  Steel,
-  Fairy,
 };
 
 enum class EvolutionStage : uint8_t {
@@ -52,8 +48,6 @@ struct EvolutionRule {
   EvolutionTrigger trigger;
   uint8_t minimumLevel;
   EvolutionItem item;
-
-  bool operator==(const EvolutionRule&) const = default;
 };
 
 struct SpeciesData {
@@ -70,6 +64,6 @@ struct SpeciesData {
 };
 
 const SpeciesData* speciesData(uint16_t speciesId);
-std::span<const EvolutionRule> evolutionsFor(uint16_t speciesId);
+TableView<EvolutionRule> evolutionsFor(uint16_t speciesId);
 
 }  // namespace pokemon

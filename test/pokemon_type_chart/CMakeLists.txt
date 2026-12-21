@@ -1,0 +1,3 @@
+add_executable(PokemonTypeChartTest PokemonTypeChartTest.cpp)
+target_link_libraries(PokemonTypeChartTest PRIVATE pokemon_rules crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(PokemonTypeChartTest)

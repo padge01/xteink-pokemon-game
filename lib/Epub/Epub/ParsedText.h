@@ -2,6 +2,7 @@
 
 #include <EpdFontFamily.h>
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -17,6 +18,21 @@ template <typename T>
 class ArenaVector;
 
 class ParsedText {
+ public:
+  struct SourceGap {
+    uint16_t beforeCharacter;
+    uint32_t length;
+  };
+  // For same-length case corrections before inline text is laid out.
+  char* lastWordForCase() { return words.empty() ? nullptr : words.back().data(); }
+  void setInitialLetter(const char* prefix);
+  struct InlineImagePlacement {
+    uint16_t id;
+    int16_t x;
+    uint16_t height;
+  };
+
+ private:
   // words/rubyTexts are std::deque, not std::vector: a paragraph can hold thousands
   // of tokens (CJK splits every character), and a vector grows by reallocating its
   // whole element array into one contiguous block (32 B/std::string -> 64-128 KB at
@@ -26,56 +42,88 @@ class ParsedText {
   // (largest contiguous alloc stays ~2 KB regardless of token count), so it never
   // triggers that. The per-token parallel arrays below stay vectors: 1 byte / 1 bit
   // each, they never approach the contiguous-block ceiling.
+  char initialLetter[13] = {};
   std::deque<std::string> words;
   std::vector<EpdFontFamily::Style> wordStyles;
-  // Boundary flags use all four combinations:
-  //   continues=false, noSpace=false: ordinary breakable word gap
-  //   continues=false, noSpace=true:  breakable zero-width, stretchable CJK/Korean gap
-  //   continues=true,  noSpace=false: unbreakable attachment, including ruby groups
-  //   continues=true,  noSpace=true:  breakable zero-width, non-stretching visible-hyphen attachment
-  std::vector<bool> wordContinues;
-  std::vector<bool> wordNoSpaceBefore;
-  std::vector<uint8_t> wordBionicBoundary;  // UTF-8 byte offset where the regular suffix starts; 0 = no split
-  std::vector<bool> wordGuideDotBefore;     // true = virtual guide dot belongs between previous token and this one
+  std::vector<uint32_t> wordFontFamilies;  // allocated only for publisher fonts
+  std::vector<uint8_t> wordFontSizes;      // empty for ordinary paragraphs; one byte per token otherwise
+  int wordFontId(const GfxRenderer& renderer, int base, size_t index) const;
+  std::vector<bool> wordContinues;         // true = word attaches to previous (no space before it)
+  std::vector<bool> wordNoSpaceBefore;     // true = may break before token, but no synthetic space when joined
+  std::vector<uint8_t> wordFocusBoundary;  // UTF-8 byte offset where the regular suffix starts; 0 = no split
+  std::vector<bool> wordGuideDotBefore;    // true = virtual guide dot belongs between previous token and this one
   std::vector<uint8_t> wordBackgroundBlack;
-  // Layout-only text coordinates. The rendered page never retains these; use
-  // compact deltas while a paragraph is pending to protect C3 heap headroom.
+  // Sparse CSS inline padding. The value shifts one rendered token without
+  // becoming text, so empty styled spans still occupy their intended width.
+  struct InlinePadding {
+    size_t wordIndex;
+    int16_t pixels;
+  };
+  std::deque<InlinePadding> inlinePaddings;
+  // Source character coordinates use compact deltas while a paragraph is
+  // pending, then travel with rendered words for layout-independent anchors.
   struct VisibleOffsetRebase {
     size_t wordIndex;
     uint32_t base;
   };
   std::vector<uint16_t> wordVisibleOffsetDeltas;
+  std::vector<bool> wordHasSourceText;
+  std::vector<uint32_t> wordSourceOffsets;
+  // Sparse corrections preserve raw source positions across NFC composition,
+  // removed soft hyphens, and hidden text inside a visible word.
+  struct SourceCorrection {
+    size_t wordIndex;
+    uint16_t normalizedIndex;
+    uint32_t extra;
+  };
+  std::vector<SourceCorrection> sourceCorrections;
+  std::vector<SourceCorrection> sourceCorrectionScratch;
+  uint32_t sourceLengthAt(size_t wordIndex, uint32_t characters) const;
+  void splitSourceCorrections(size_t wordIndex, uint32_t characters);
+  void stripSourceSoftHyphens(size_t wordIndex);
+  std::vector<TextBlock::SourceRange> lineSourceRangesScratch;
   uint32_t visibleOffsetBase = 0;
   std::vector<VisibleOffsetRebase> visibleOffsetRebases;
+  // Populated only during a stable-page jump build. Chunked storage avoids a
+  // large contiguous request for long CJK paragraphs on constrained devices.
+  std::deque<uint32_t> wordReferenceOffsets;
   std::deque<std::string> rubyTexts;
   bool extraParagraphSpacing;
   bool forceParagraphIndents;
   bool hyphenationEnabled;
-  bool bionicReadingEnabled;
+  bool hasIndicWords = false;
+  bool focusReadingEnabled;
   bool guideReadingEnabled;
   uint8_t wordSpacing;
+  int8_t characterSpacing;
   BlockStyle blockStyle;
   bool hasRtlWord;
+  bool trackReferenceOffsets;
   // True after an intermediate flush leaves the rest of the same paragraph
   // buffered. The next layout pass must not apply first-line paragraph rules.
   bool isContinuation_ = false;
+  bool allowCharacterBreaks_ = false;
   std::vector<std::string> reorderedWordsScratch;
   std::vector<EpdFontFamily::Style> reorderedStylesScratch;
   std::vector<bool> reorderedContinuesScratch;
   std::vector<bool> reorderedNoSpaceBeforeScratch;
-  std::vector<uint8_t> reorderedBionicBoundaryScratch;
+  std::vector<uint8_t> reorderedFocusBoundaryScratch;
   std::vector<bool> reorderedGuideDotBeforeScratch;
   std::vector<uint8_t> reorderedBackgroundBlackScratch;
+  std::vector<int16_t> reorderedLeadingPaddingScratch;
   std::vector<std::string> lineWordsScratch;
   std::vector<EpdFontFamily::Style> lineStylesScratch;
   std::vector<uint16_t> lineWidthsScratch;
-  std::vector<uint8_t> lineBionicBoundaryScratch;
+  std::vector<uint8_t> lineFocusBoundaryScratch;
   std::vector<bool> lineGuideDotBeforeScratch;
+  std::vector<bool> lineHasSpaceBeforeScratch;
   std::vector<uint8_t> lineBackgroundBlackScratch;
+  std::vector<int16_t> lineLeadingPaddingScratch;
   std::vector<uint16_t> visualOrderScratch;
+  std::vector<InlineImagePlacement> lineImagesScratch;
 
   void reserveTokenCapacity(size_t additionalTokens);
-  int resolveFirstLineIndent(bool isFirstLine, const GfxRenderer& renderer, int fontId) const;
+  int resolveFirstLineIndent(bool isFirstLine, int pageWidth) const;
   bool calculateGapMetrics(ArenaVector<int16_t>& naturalGaps, ArenaVector<uint8_t>& gapSlots,
                            const GfxRenderer& renderer, int fontId);
   bool computeLineBreaks(Arena& scratchArena, const GfxRenderer& renderer, int fontId, int pageWidth,
@@ -84,16 +132,20 @@ class ParsedText {
                          ArenaVector<uint8_t>& gapSlots, ArenaVector<size_t>& lineBreakIndices);
   bool computeHyphenatedLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
                                    ArenaVector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
-                                   std::vector<bool>& noSpaceBeforeVec, ArenaVector<size_t>& lineBreakIndices);
+                                   std::vector<bool>& noSpaceBeforeVec, ArenaVector<size_t>& lineBreakIndices,
+                                   size_t maxLines);
   bool hyphenateWordAtIndex(size_t wordIndex, int availableWidth, const GfxRenderer& renderer, int fontId,
                             ArenaVector<uint16_t>& wordWidths, bool allowFallbackBreaks);
-  bool splitPathologicalTokenAtIndex(size_t wordIndex, int availableWidth, const GfxRenderer& renderer, int fontId,
+  bool splitTokenAtCodepointBoundary(size_t wordIndex, int availableWidth, const GfxRenderer& renderer, int fontId,
                                      ArenaVector<uint16_t>& wordWidths);
   uint32_t visibleOffsetBaseAt(size_t wordIndex) const;
   uint32_t visibleOffsetAt(size_t wordIndex) const;
   void pushVisibleOffset(uint32_t offset);
   void insertVisibleOffset(size_t wordIndex, uint32_t offset);
   void eraseVisibleOffsetPrefix(size_t count);
+  int16_t inlinePaddingBefore(size_t wordIndex) const;
+  void shiftInlinePaddingsAfter(size_t wordIndex);
+  void eraseInlinePaddingPrefix(size_t count);
   int calculateRubyExtraStartOffset(size_t wordIdx, size_t maxWordIdx, const GfxRenderer& renderer, int fontId) const;
   int calculateRubyExtraEndOffset(size_t lineStartIdx, size_t lineBreakIdx, const GfxRenderer& renderer,
                                   int fontId) const;
@@ -101,27 +153,36 @@ class ParsedText {
                    const std::vector<bool>& continuesVec, const std::vector<bool>& noSpaceBeforeVec,
                    const ArenaVector<int16_t>& naturalGaps, const ArenaVector<uint8_t>& gapSlots,
                    const ArenaVector<size_t>& lineBreakIndices,
-                   const std::function<void(std::shared_ptr<TextBlock>, uint32_t)>& processLine,
+                   const std::function<void(std::shared_ptr<TextBlock>, uint32_t, uint32_t)>& processLine,
                    const GfxRenderer& renderer, int fontId);
   bool calculateWordWidths(ArenaVector<uint16_t>& wordWidths, const GfxRenderer& renderer, int fontId);
 
  public:
   explicit ParsedText(const bool extraParagraphSpacing, const bool forceParagraphIndents = false,
-                      const bool hyphenationEnabled = false, const bool bionicReadingEnabled = false,
+                      const bool hyphenationEnabled = false, const bool focusReadingEnabled = false,
                       const bool guideReadingEnabled = false, const uint8_t wordSpacing = 0,
-                      const BlockStyle& blockStyle = BlockStyle())
+                      const BlockStyle& blockStyle = BlockStyle(), const bool trackReferenceOffsets = false,
+                      const int8_t characterSpacing = 0)
       : extraParagraphSpacing(extraParagraphSpacing),
         forceParagraphIndents(forceParagraphIndents),
         hyphenationEnabled(hyphenationEnabled),
-        bionicReadingEnabled(bionicReadingEnabled),
+        focusReadingEnabled(focusReadingEnabled),
         guideReadingEnabled(guideReadingEnabled),
         wordSpacing(wordSpacing),
+        characterSpacing(characterSpacing),
         blockStyle(blockStyle),
-        hasRtlWord(false) {}
+        hasRtlWord(false),
+        trackReferenceOffsets(trackReferenceOffsets) {}
   ~ParsedText() = default;
 
   void addWord(std::string word, EpdFontFamily::Style fontStyle, bool underline = false, bool attachToPrevious = false,
-               bool backgroundBlack = false, uint8_t linkId = 0, uint32_t visibleTextOffset = 0);
+               bool backgroundBlack = false, uint8_t linkId = 0, uint32_t visibleTextOffset = 0,
+               uint32_t referenceTextOffset = 0, int16_t leadingPadding = 0, bool noSpaceBefore = false,
+               uint8_t pointSize = 0, uint32_t fontFamily = 0, bool hasSourceText = true,
+               uint32_t sourceTextOffset = UINT32_MAX, const std::vector<SourceGap>& sourceGaps = {});
+  void addInlineImage(uint16_t id, uint16_t width, uint16_t height, bool attachToPrevious, uint32_t visibleTextOffset,
+                      uint32_t referenceTextOffset);
+  const std::vector<InlineImagePlacement>& currentLineImages() const { return lineImagesScratch; }
   void setRubyForWordAt(size_t index, const std::string& ruby);
   void setRubyGroupAt(size_t startIndex, size_t count, const std::string& ruby);
   EpdFontFamily::Style getWordStyleAt(size_t index) const {
@@ -134,9 +195,11 @@ class ParsedText {
   size_t size() const { return words.size(); }
   bool isEmpty() const { return words.empty(); }
   bool isContinuation() const { return isContinuation_; }
+  void setContinuation(bool continuation) { isContinuation_ = continuation; }
   bool layoutAndExtractLines(const GfxRenderer& renderer, int fontId, uint16_t viewportWidth,
-                             const std::function<void(std::shared_ptr<TextBlock>, uint32_t)>& processLine,
-                             bool includeLastLine = true);
+                             const std::function<void(std::shared_ptr<TextBlock>, uint32_t, uint32_t)>& processLine,
+                             bool includeLastLine = true, size_t maxLines = SIZE_MAX);
   bool layoutAndExtractLinesPreservingSource(const GfxRenderer& renderer, int fontId, uint16_t viewportWidth,
-                                             const std::function<void(std::shared_ptr<TextBlock>)>& processLine) const;
+                                             const std::function<void(std::shared_ptr<TextBlock>)>& processLine,
+                                             bool allowCharacterBreaks = false) const;
 };

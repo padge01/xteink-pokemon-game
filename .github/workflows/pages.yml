@@ -36,7 +36,7 @@ jobs:
       - name: Stage static site
         run: |
           mkdir _site
-          cp site/index.html site/install.html site/style.css site/release-client.js _site/
+          cp site/index.html site/install.html site/style.css site/release-client.js site/hero-banner.png _site/
 
       - uses: actions/upload-pages-artifact@v4
         with:

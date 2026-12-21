@@ -3,6 +3,7 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <Memory.h>
 
 #include <cstring>
 
@@ -17,28 +18,19 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "util/OpdsDownloadFolder.h"
 
 namespace fui = freeink::ui;
 
 namespace {
 constexpr fui::ActionId ACTION_ROW = 1;
 
-std::string normalizeDownloadFolder(std::string folder) {
-  while (!folder.empty() && (folder.front() == ' ' || folder.front() == '\t')) folder.erase(folder.begin());
-  while (!folder.empty() && (folder.back() == ' ' || folder.back() == '\t')) folder.pop_back();
-  if (folder.empty() || folder == "/") return "";
-  if (folder.front() != '/') folder.insert(folder.begin(), '/');
-  while (folder.size() > 1 && folder.back() == '/') folder.pop_back();
-  return folder;
-}
 }  // namespace
 
 int OpdsServerListActivity::getItemCount() const {
   int count = static_cast<int>(OPDS_STORE.getCount());
-  // In settings mode, append virtual "Add Server" and "Download Folder" items.
-  if (!pickerMode) {
-    count += 2;
-  }
+  // Both modes append "Add Server"; Settings also includes Download Folder.
+  count += pickerMode ? 1 : 2;
   return count;
 }
 
@@ -69,7 +61,7 @@ void OpdsServerListActivity::onEnter() {
   uiReady = false;
   visibleRows = 1;
   topIndex = 0;
-  app.setTheme(uiThemeTokens(uiTarget));
+  applySharedUiTheme(app, uiTarget);
   app.on(ACTION_ROW, &OpdsServerListActivity::onRowEvent, this);
   app.setScreen(&OpdsServerListActivity::listScreen, this);
   requestUpdate();
@@ -85,7 +77,7 @@ void OpdsServerListActivity::loop() {
   if (TouchHeaderBackButton::wasTapped(mappedInput, renderer) ||
       mappedInput.wasPressed(MappedInputManager::Button::Back)) {
     if (pickerMode) {
-      activityManager.goHome(HomeMenuItem::OPDS_BROWSER);
+      activityManager.goToFileTransfer();
     } else {
       finish();
     }
@@ -138,29 +130,51 @@ void OpdsServerListActivity::handleSelection() {
   const auto serverCount = static_cast<int>(OPDS_STORE.getCount());
 
   if (pickerMode) {
-    // Picker mode: selecting a server navigates to the OPDS browser
+    // Picker mode: select a server or add the first one without leaving the flow.
     if (selectedIndex < serverCount) {
       activityManager.goToOpdsServer(static_cast<uint32_t>(selectedIndex));
+    } else {
+      auto editor = makeUniqueNoThrow<OpdsSettingsActivity>(renderer, mappedInput, -1);
+      if (!editor) {
+        LOG_ERR("OPDS", "OOM: OPDS settings activity");
+        return;
+      }
+      startActivityForResult(std::move(editor), [this](const ActivityResult&) {
+        OPDS_STORE.loadFromFile();
+        selectedIndex = 0;
+        topIndex = 0;
+        requestUpdate();
+      });
     }
     return;
   }
 
   // Item layout: configured servers, Add Server, Download Folder.
   if (selectedIndex == serverCount + 1) {
+    showFolderError = showSaveError = false;
     auto resultHandler = [this](const ActivityResult& result) {
       if (result.isCancelled) return;
 
       const auto& keyboardResult = std::get<KeyboardResult>(result.data);
-      const std::string folder = normalizeDownloadFolder(keyboardResult.text);
+      std::string folder;
+      if (!OpdsDownloadFolder::normalize(keyboardResult.text, folder)) {
+        showFolderError = true;
+        requestUpdate();
+        return;
+      }
+      if (folder == "/") folder.clear();
+      const std::string previous = SETTINGS.opdsDownloadFolder;
       strncpy(SETTINGS.opdsDownloadFolder, folder.c_str(), sizeof(SETTINGS.opdsDownloadFolder) - 1);
       SETTINGS.opdsDownloadFolder[sizeof(SETTINGS.opdsDownloadFolder) - 1] = '\0';
       if (!SETTINGS.saveToFile()) {
         LOG_ERR("OPDS", "Could not save download folder setting");
+        strcpy(SETTINGS.opdsDownloadFolder, previous.c_str());
+        showSaveError = true;
       }
       requestUpdate();
     };
     startActivityForResult(std::make_unique<KeyboardEntryActivity>(
-                               renderer, mappedInput, tr(STR_OPDS_DOWNLOAD_FOLDER), SETTINGS.opdsDownloadFolder,
+                               renderer, mappedInput, tr(STR_OPDS_DEFAULT_FOLDER), SETTINGS.opdsDownloadFolder,
                                sizeof(SETTINGS.opdsDownloadFolder) - 1, InputType::Text),
                            resultHandler);
     return;
@@ -187,9 +201,9 @@ void OpdsServerListActivity::listScreen(UiApp::ScreenType& screen, void* user) {
 void OpdsServerListActivity::buildListScreen(UiApp::ScreenType& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   // Content below the GUI.drawHeader band, above the button hints.
-  screen.setContentMargin(
-      fui::Insets{static_cast<int16_t>(metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput)), 0,
-                  static_cast<int16_t>(metrics.buttonHintsHeight), 0});
+  setUiContentMargin(screen, renderer,
+                     fui::Insets{static_cast<int16_t>(TouchHeaderBackButton::contentTop(renderer, mappedInput)), 0,
+                                 static_cast<int16_t>(UITheme::getButtonHintsReserve(renderer)), 0});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   const int itemCount = getItemCount();
@@ -212,14 +226,14 @@ void OpdsServerListActivity::buildListScreen(UiApp::ScreenType& screen) {
     item.actionValue = static_cast<int16_t>(i);
     items.push_back(item);
   }
-  if (!pickerMode) {
-    fui::ListItem addServer;
-    addServer.label = tr(STR_ADD_SERVER);
-    addServer.actionValue = static_cast<int16_t>(serverCount);
-    items.push_back(addServer);
+  fui::ListItem addServer;
+  addServer.label = tr(STR_ADD_SERVER);
+  addServer.actionValue = static_cast<int16_t>(serverCount);
+  items.push_back(addServer);
 
+  if (!pickerMode) {
     fui::ListItem folder;
-    folder.label = tr(STR_OPDS_DOWNLOAD_FOLDER);
+    folder.label = tr(STR_OPDS_DEFAULT_FOLDER);
     folder.subtitle = SETTINGS.opdsDownloadFolder[0] ? SETTINGS.opdsDownloadFolder : tr(STR_OPDS_SD_ROOT);
     folder.actionValue = static_cast<int16_t>(serverCount + 1);
     items.push_back(folder);
@@ -243,7 +257,6 @@ void OpdsServerListActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
 
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
 
   const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
@@ -254,11 +267,16 @@ void OpdsServerListActivity::render(RenderLock&&) {
   }
 
   uiReady = false;
-  app.render();
+  renderUiApp(app, uiTarget);
   uiReady = true;
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const auto labels =
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
+  if (showFolderError)
+    GUI.drawPopup(renderer, tr(STR_OPDS_INVALID_FOLDER));
+  else if (showSaveError)
+    GUI.drawPopup(renderer, tr(STR_ERROR_GENERAL_FAILURE));
   renderer.displayBuffer();
 }

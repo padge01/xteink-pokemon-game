@@ -2,86 +2,70 @@
 
 <a href="https://ko-fi.com/padge01"><img src="https://storage.ko-fi.com/cdn/kofi6.png?v=6" alt="Buy Me a Coffee at Ko-fi" height="36"></a>
 
-This project was inspired by [the reading companion idea built by Joshua Miller](https://github.com/JoshuaMillerCode/crosspoint-reader-companion). I started by bringing CrossInk up to date with the current CrossPoint 1.5 release. Then I adapted the reading companion idea into a lightweight Pokémon game built around CrossInk's reading sessions and dashboards.
+![Pokémon for Xteink X3 / X4: Read Books, Explore Kanto, Catch All 151](./docs/pokemon/images/banner.png)
 
-Real page turns train your lead Pokémon, trigger encounters and item finds, and let you build a party and Pokédex while you read.
+Custom firmware for **Xteink X3 and X4** e-readers (built on [CrossInk 2.1](https://github.com/uxjulia/CrossInk)) that turns your reading into a Gen 1 Pokémon adventure.
 
-The first release has been installed and tested on a physical Xteink X3.
+It started in v0.1 as a simple reading leveler inspired by [Joshua Miller's CrossPoint Reader Companion](https://github.com/JoshuaMillerCode/crosspoint-reader-companion). **v1.0** grows it into a full Kanto journey: read your EPUB, TXT, or XTC books normally, and your real page turns walk you through Kanto, train your team, and line up wild encounters, trainers, Gyms, and items for whenever you want a break.
 
-## How it works
-
-Put the Pokémon you want to train at the top of your Party. As you read, it gains experience and levels up.
-
-Every 15–60 minutes of active reading, a wild Pokémon encounter or item find can occur. A `!` on the dashboard tells you something is waiting in the Pokémon menu.
-
-The Pokémon you encounter is random, but your progress through the current book influences its level and rarity. Catch, train, and evolve Pokémon to complete the original 151 entries in the Pokédex.
-
-Only active reading counts. Leaving a book open does not train your Pokémon.
+- **[Download & Install Page](https://padge01.github.io/xteink-pokemon-game/install.html)**
+- **[GitHub Releases](https://github.com/padge01/xteink-pokemon-game/releases)**
+- **[Player Guide](./docs/pokemon/README.md)** · **[FAQ](./docs/pokemon/faq.md)** · **[v0.1 Leveler Guide](./docs/pokemon/v0.1-guide.md)**
 
 ## Screenshots
 
-These are current X3 simulator captures using the artwork included in the full install.
+![Oak's Lab, Viridian Forest Hub, Kanto Town Map, and Giovanni Battle](./docs/pokemon/images/hero-banner.png)
 
-| Starter selection | Pokémon menu |
-| --- | --- |
-| ![Choose your first partner](docs/screenshots/starter-selection.png) | ![Pokémon menu](docs/screenshots/pokemon-menu.png) |
+![Trainer Card, TM Case, Pokédex Card, and Hall of Fame](./docs/pokemon/images/screens-more.png)
 
-| Party | Summary |
-| --- | --- |
-| ![Pokémon Party](docs/screenshots/party.png) | ![Pokémon Summary](docs/screenshots/pokemon-summary.png) |
+## Supported devices
 
-| Pokédex | Pokédex entry |
-| --- | --- |
-| ![Pokédex list](docs/screenshots/pokedex.png) | ![Charmander Pokédex entry](docs/screenshots/pokedex-detail.png) |
+- **Xteink X3 & X4:** Supported via one shared firmware (`firmware-x3-x4.bin`). Physically tested on an X3 so far; X4 verified in the simulator.
+- **X4 Classic, X4 Pro, Sticky, Picco:** Not supported yet (different chip / touch hardware). Do not flash this file onto them.
 
-## How to play
+## Install
 
-1. Choose Bulbasaur, Charmander, Squirtle, or Pikachu as your first partner. Choose its gender and give it a nickname if you want one.
-2. Put the Pokémon you want to train at the top of your Party. Only your lead Pokémon gains experience while you read.
-3. When a `!` appears on the dashboard, open the Pokémon menu to see what happened.
-4. Catch or pass on wild Pokémon. Your Party holds six. Additional Pokémon are sent to the PC Box.
-5. Reorder your Party and deposit or withdraw Pokémon from the PC Box.
-6. Use evolution stones and Link Cables from the Bag. Level-based evolutions ask before changing your Pokémon and can be turned off from its summary.
-7. Fill the original 151 Pokédex by catching and evolving Pokémon.
+Use the **[guided install page](https://padge01.github.io/xteink-pokemon-game/install.html)** for step-by-step tabs, or do it manually:
 
-## Download and install
+1. Download `xteink-pokemon-x3-x4-full-v1.0.0.zip` from [Releases](https://github.com/padge01/xteink-pokemon-game/releases) and extract it on a computer. Do not copy the ZIP itself to the SD card.
+2. Back up your SD card (especially `/.crosspoint/`), then merge the extracted `pokemon/` folder onto the SD-card root. **Do not format the card or delete existing folders.**
+3. Flash `firmware-x3-x4.bin`:
+   - **Already on CrossInk (X3 or X4):** Copy `firmware-x3-x4.bin` to the SD-card root and run **Settings → System → SD Card Firmware Update**.
+   - **Stock X3 (SD card only):** Install CrossInk once with [Inky Flash Tools](https://inky.crossink.dev/#flash-tools) (tick **I have a locked device** for SD `update.bin`), then run the SD Card Firmware Update above.
+   - **Stock X4 (USB-C):** Flash `firmware-x3-x4.bin` in Chrome or Edge using [xteink.dve.al](https://xteink.dve.al/) or [Inky](https://inky.crossink.dev/#flash-tools), then press **Reset** and hold **Power** for 3 seconds.
+4. Open **Pokémon** from Home. Existing v0.1 saves can be imported safely without touching the originals.
 
-- [**Download from GitHub Releases**](https://github.com/padge01/xteink-pokemon-game/releases)
-- [Open the guided installer](https://padge01.github.io/xteink-pokemon-game/install.html)
+Future updates only need `firmware-x3-x4.bin` uploaded over Wi-Fi File Transfer.
 
-This build is for the **Xteink X3 only**. Do not install it on an X4, X4 Pro, Sticky, or another device. Back up the SD card before updating.
+## Looking for v0.1?
 
-1. Download the full-install ZIP to a computer.
-2. Extract the ZIP. Do not copy the ZIP itself to the SD card.
-3. Back up any `/.crosspoint/pokemon*.bin` files if they already exist. Earlier `pokemon-v2-a.bin` and `pokemon-v2-b.bin` saves migrate automatically.
-4. Copy `update.bin` to the SD-card root and merge the extracted `pokemon` folder into the root.
-5. **Do not format the SD card. Do not delete any existing folder. Do not replace any existing folder.** Keep your books, sleep covers, settings, reading progress, and Pokémon saves in place.
-6. Confirm both `update.bin` and the visible `pokemon` folder are directly at the SD-card root.
-7. Safely eject the card and return it to the X3.
-8. Open **Settings → System → SD Card Firmware Update**, select `update.bin`, and confirm.
+If you prefer the original reading-only Pokémon leveler without battles or the Kanto map, **v0.1.1** is still available (X3-only on CrossInk 1.5), and an updated CrossInk 2.1 version is on the way. See the [v0.1 Leveler Guide](./docs/pokemon/v0.1-guide.md).
 
-The full-install ZIP contains the firmware and all required artwork. It does not contain or replace Pokémon saves, books, or reading data. The first release that moves artwork to `/pokemon` must be installed from the full ZIP; later releases can use the firmware-only download over the X3's Wi-Fi file transfer.
+## Docs & Source
 
-The [download and install guide](https://padge01.github.io/xteink-pokemon-game/install.html) always points to the latest release and includes both update options.
+- [Player Guide](./docs/pokemon/README.md): how playing, reading, towns, Gyms, and saves work
+- [FAQ & Troubleshooting](./docs/pokemon/faq.md)
+- [v0.1 Leveler Guide](./docs/pokemon/v0.1-guide.md)
+- [Architecture](./docs/pokemon/architecture.md) · [Save-file Formats](./docs/file-formats.md) · [Changelog](./CHANGELOG.md)
+
+Build from source with PlatformIO:
+
+```sh
+git submodule update --init --recursive
+pio run -e pokemon-x3
+```
 
 ## Support
 
 Xteink Pokémon Game is free and open source. If it has made reading more fun and you would like to support continued development and testing, you can leave an optional tip on [Ko-fi](https://ko-fi.com/padge01).
 
-## Credits
+## Credits & License
 
-- [CrossInk](https://github.com/uxjulia/CrossInk): the reader firmware, reading-session tracking, dashboards, and foundation for this project
-- [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader): the original firmware and upstream 1.5 improvements brought into this CrossInk build
-- [Joshua Miller's CrossPoint Reader Companion](https://github.com/JoshuaMillerCode/crosspoint-reader-companion): the reading companion concept and verified-reading behavior
-- [PokeAPI Sprites](https://github.com/PokeAPI/sprites): the source for the adapted Pokémon sprites
-- [u/xDaftTurtle's Pokédex sleep-screen project](https://www.reddit.com/r/XTEINK/comments/1ve0pr4/comment/p1lpy0w/?context=3): the adapted X3 Pokédex cards, created with [Tesserae](https://github.com/dmellok/tesserae)
+- [CrossInk](https://github.com/uxjulia/CrossInk) and [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
+- [thebitsworld/xteink-pokemon-game](https://github.com/thebitsworld/xteink-pokemon-game) (v2.1.0, Vu Truong)
+- [Joshua Miller's CrossPoint Reader Companion](https://github.com/JoshuaMillerCode/crosspoint-reader-companion)
+- [PokeAPI Sprites](https://github.com/PokeAPI/sprites) and [u/xDaftTurtle](https://www.reddit.com/r/XTEINK/comments/1ve0pr4/comment/p1lpy0w/?context=3) (Pokédex cards via [Tesserae](https://github.com/dmellok/tesserae))
 
-See [NOTICE.md](NOTICE.md) and [Rights and attribution](RIGHTS_AND_ATTRIBUTION.md). Project code is covered by the inherited [MIT License](LICENSE).
+Original Pokémon code by `padge01` is under `MITNC-1.0` ([LICENSE](./LICENSE)). CrossInk, CrossPoint Reader, and `thebitsworld` code remain under MIT ([LICENSE-CROSSPOINT](./LICENSE-CROSSPOINT)). Full attribution is in [NOTICE.md](./NOTICE.md).
 
 Pokémon and related names, characters, and artwork belong to their respective rights holders. This is an unofficial fan project and is not affiliated with or endorsed by Nintendo, Creatures Inc., GAME FREAK Inc., The Pokémon Company, Xteink, CrossInk, or CrossPoint Reader. Optional tips support development and testing; they do not purchase access to Pokémon content.
-
-## Development notes
-
-- [Release checklist](docs/release-checklist.md)
-- [Artwork and packaging](docs/artwork-setup.md)
-- [Save-file formats](docs/file-formats.md)

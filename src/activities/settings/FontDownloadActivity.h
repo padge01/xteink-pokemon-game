@@ -23,18 +23,24 @@ struct Rect;
 #define FONTS_MANIFEST_VERSION 1
 
 #ifndef FONT_MANIFEST_URL
-// Default hosted SD-font manifest. Use plain HTTP for this public S3 bucket:
-// HTTPS stalls inside esp_http_client on ESP32-C3, and downloaded .cpfont files
-// are still validated by CRC before install. The versioned prefix must stay in
-// sync with .github/workflows/release-fonts.yml and cpfont_version.py.
+// Official builds opt into their own host. Unconfigured builds use the
+// matching GitHub release for both the catalog and individual font files.
+#ifndef FONT_DOWNLOAD_BASE_URL
+#define FONT_DOWNLOAD_BASE_URL "https://github.com/uxjulia/crossink-fonts/releases/download/"
+#define FONT_DOWNLOAD_USE_GITHUB_RELEASES
+#endif
 #define FONT_MANIFEST_URL_STRINGIFY_INNER(x) #x
 #define FONT_MANIFEST_URL_STRINGIFY(x) FONT_MANIFEST_URL_STRINGIFY_INNER(x)
-#define FONT_MANIFEST_URL                                                                    \
-  "http://crossink-fonts.s3.us-east-1.amazonaws.com/sd-fonts-m" FONT_MANIFEST_URL_STRINGIFY( \
-      FONTS_MANIFEST_VERSION) "-b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION) "/fonts.json"
+#define FONT_DOWNLOAD_CATALOG_BASE_URL                             \
+  FONT_DOWNLOAD_BASE_URL "sd-fonts-m" FONT_MANIFEST_URL_STRINGIFY( \
+      FONTS_MANIFEST_VERSION) "-b" FONT_MANIFEST_URL_STRINGIFY(CPFONT_VERSION) "/"
+#define FONT_MANIFEST_URL FONT_DOWNLOAD_CATALOG_BASE_URL "fonts.json"
 #endif
 
 class FontDownloadActivity : public Activity {
+#ifdef SIMULATOR
+  friend struct ScreenCalibrationSmokeTest;
+#endif
  public:
   explicit FontDownloadActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
@@ -62,18 +68,22 @@ class FontDownloadActivity : public Activity {
   };
 
   struct ManifestFile {
-    std::string name;
+    // The downloaded manifest can contain hundreds of file names. They all
+    // point into manifestStringArena_ so the catalog does not fragment the
+    // C3 heap with one std::string allocation per entry.
+    const char* name = "";
     size_t size = 0;
     uint32_t crc32 = 0;
     uint8_t pointSize = 0;
   };
 
   struct ManifestFamily {
-    std::string name;
+    const char* name = "";
     std::string installName;
-    std::string description;
-    std::string languages;
-    std::vector<ManifestFile> files;
+    const char* description = "";
+    const char* languages = "";
+    size_t fileStart = 0;
+    size_t fileCount = 0;
     size_t totalSize = 0;
     bool installed = false;
     bool hasUpdate = false;
@@ -86,7 +96,14 @@ class FontDownloadActivity : public Activity {
 
   // Manifest data
   std::string baseUrl_;
-  std::vector<ManifestFamily> families_;
+  // One activity-owned allocation for all manifest labels and file names.
+  // It remains alive while an update batch uses a copied ManifestFamily.
+  std::unique_ptr<char[]> manifestStringArena_;
+  size_t manifestStringArenaUsed_ = 0;
+  size_t manifestStringArenaCapacity_ = 0;
+  std::unique_ptr<ManifestFile[]> manifestFiles_;
+  std::unique_ptr<ManifestFamily[]> manifestFamilies_;
+  size_t manifestFamilyCount_ = 0;
   // Built once after each manifest load. The renderer borrows these pointers,
   // so keeping them activity-owned avoids heap growth on every redraw.
   std::unique_ptr<freeink::ui::ListItem[]> listItems_;
@@ -130,17 +147,19 @@ class FontDownloadActivity : public Activity {
   static void onRowEvent(const freeink::ui::ActionEvent& event, void* user);
   void buildListScreen(UiApp::ScreenType& screen);
   void activateSelected();
+  bool pollCancelInput(bool includeDownloadScreenButton);
 
   void onWifiSelectionComplete(bool success);
   bool fetchAndParseManifest();
+  bool parseManifest(HalFile& manifestFile);
+  bool internManifestString(const char* text, const char*& out);
   bool rebuildListItems();
   const SdCardFontFamilyInfo* findInstalledFamilyCandidate(const char* familyName) const;
-  bool installedFilesMatch(const char* familyName, const std::vector<ManifestFile>& files, bool& hasUpdate,
+  bool installedFilesMatch(const ManifestFamily& family, bool& hasUpdate,
                            std::string* resolvedFamilyName = nullptr) const;
   void resolveInstalledFamilyName(ManifestFamily& family) const;
   void clearManifestFamilies();
   void downloadFamily(ManifestFamily& family);
-  void downloadSelectedFamily(int familyIndex);
   void returnToFamilyList();
   void updateAll();
   static bool computeFileCrc32(const char* path, uint32_t& outCrc);
@@ -153,7 +172,4 @@ class FontDownloadActivity : public Activity {
   int familyIndexFromList(int listIndex) const { return listIndex - specialRowCount(); }
   int listItemCount() const;
   size_t totalUpdateSize() const;
-  static void formatSize(size_t bytes, char* buffer, size_t bufferSize);
-  int fontListPageItems() const;
-  void drawFontList(Rect rect);
 };
