@@ -32,6 +32,30 @@ test('selectReleaseAssets returns the v1.0 universal X3/X4 full install, firmwar
   });
 });
 
+test('selectReleaseAssets supports v0.2.0 Lite X3/X4 asset names', () => {
+  const result = selectReleaseAssets({
+    tag_name: 'v0.2.0',
+    assets: [
+      {
+        name: 'xteink-pokemon-lite-x3-x4-v0.2.0.zip',
+        browser_download_url: 'https://example.test/lite-full',
+      },
+      {
+        name: 'firmware-x3-x4.bin',
+        browser_download_url: 'https://example.test/lite-firmware',
+      },
+      { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/lite-checksums' },
+    ],
+  });
+
+  assert.deepEqual(result, {
+    fullInstallUrl: 'https://example.test/lite-full',
+    firmwareUrl: 'https://example.test/lite-firmware',
+    checksumUrl: 'https://example.test/lite-checksums',
+    version: '0.2.0',
+  });
+});
+
 test('selectReleaseAssets still supports v0.1.x X3 asset names', () => {
   const result = selectReleaseAssets({
     tag_name: 'v0.1.1',
