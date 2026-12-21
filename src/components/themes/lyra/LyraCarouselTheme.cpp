@@ -648,6 +648,16 @@ Rect LyraCarouselTheme::buttonMenuTouchRect(const GfxRenderer& renderer, const i
   return Rect{metrics.x, metrics.labelY, metrics.width, metrics.rowY + metrics.tileH - metrics.labelY};
 }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+Rect LyraCarouselTheme::homeAccessoryRect(const GfxRenderer& renderer, const int height) const {
+  const MenuLayoutMetrics menu = computeMenuLayout(renderer, 1);
+  constexpr int bottomGap = 2;
+  const int bottom = std::max(0, menu.labelY - bottomGap);
+  const int safeHeight = std::clamp(height, 0, bottom);
+  return Rect{menu.x, bottom - safeHeight, menu.width, safeHeight};
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // List — solid black highlight, inverted text and icons on selected row
 // ---------------------------------------------------------------------------

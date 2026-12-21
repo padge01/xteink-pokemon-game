@@ -39,6 +39,9 @@
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonService.h"
+#endif
 
 namespace {
 constexpr unsigned long MIN_READING_STATS_PAGE_MS = 2000UL;
@@ -127,6 +130,10 @@ void XtcReaderActivity::onEnter() {
     return;
   }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().beginReadingSession();
+#endif
+
   xtc->setupCacheDir();
 
   // Activate reader-specific front button mapping (if configured).
@@ -161,6 +168,9 @@ void XtcReaderActivity::onEnter() {
 }
 
 void XtcReaderActivity::onExit() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().flushOnExit(static_cast<uint32_t>(millis()));
+#endif
   mappedInput.setReaderTouchscreenOverride(false);
   Activity::onExit();
 
@@ -227,6 +237,15 @@ void XtcReaderActivity::loop() {
   if (!xtc) {
     return;
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::VerifiedTurn pokemonTurn{};
+  if (pokemonTurnVerifier.consume(pokemonTurn)) {
+    auto& service = pokemon::devicePokemonService();
+    service.setBookProgressPercent(pokemonTurn.bookProgressPercent);
+    service.onSuccessfulPageTurn(pokemonTurn.renderedAtMs);
+  }
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
   syncStatsTrackingState();
   if (quickActionsPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 
@@ -502,6 +521,9 @@ void XtcReaderActivity::loop() {
 
   bool goHome = false;
   bool needsUpdate = false;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  const uint32_t previousPage = currentPage;
+#endif
   {
     RenderLock lock(*this);
     const uint32_t pageCount = xtc->getPageCount();
@@ -546,6 +568,12 @@ void XtcReaderActivity::loop() {
   if (goHome) {
     onGoHome();
   } else if (needsUpdate) {
+#if defined(CROSSINK_ENABLE_POKEMON)
+    if (currentPage != previousPage) {
+      pokemonTurnVerifier.request(
+          static_cast<uint8_t>(std::clamp(getCurrentBookProgressPercent() + 0.5f, 0.0f, 100.0f)));
+    }
+#endif
     requestUpdate();
   }
 }
@@ -1311,6 +1339,9 @@ void XtcReaderActivity::render(RenderLock&&) {
   }
 
   renderPage(pageToRender);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemonTurnVerifier.renderSucceeded(static_cast<uint32_t>(millis()));
+#endif
   openingFeedback.finish();
   pageShownAtMs = millis();
   startDailyReadingInterval();
@@ -1740,6 +1771,9 @@ bool XtcReaderActivity::checkpointReadingStatsBeforeRestart() {
 bool XtcReaderActivity::saveProgressBeforeRestart() {
   // Silent network-mode restarts skip onExit(); coordinate with the render task.
   RenderLock lock(*this);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
   bool saved = checkpointReadingStatsBeforeRestart();
   if (!(flushQueuedProgress())) {
     LOG_ERR("READER", "Failed to save progress before restart");

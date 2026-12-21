@@ -41,6 +41,7 @@ target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
   ${REPO_ROOT}/lib
   ${REPO_ROOT}/lib/MemoryBudget
+  ${REPO_ROOT}/lib/Pokemon
 )
 target_compile_options(crosspoint_test_common INTERFACE
   -Wall
@@ -217,6 +218,28 @@ add_test(NAME DisplaySdkCompatibilityRegression
 add_subdirectory(reading_session_journal)
 add_subdirectory(reading_session_checkpoint)
 add_subdirectory(protected_paths)
+add_subdirectory(pokemon_types)
+add_subdirectory(pokemon_game)
+add_subdirectory(pokemon_store)
+add_subdirectory(pokemon_tracker)
+add_subdirectory(pokemon_service)
+add_subdirectory(pokemon_art_path)
+add_subdirectory(pokemon_art_pack)
+add_subdirectory(pokemon_dashboard_layout)
+add_subdirectory(pokemon_ui_layout)
+foreach(_pokemon_target
+  PokemonTypesTest
+  PokemonGameTest
+  PokemonStoreCodecTest
+  PokemonStoreTest
+  PokemonTrackerTest
+  PokemonServiceTest
+  PokemonArtPathTest
+  PokemonDashboardLayoutTest
+  PokemonUiLayoutTest
+)
+  target_compile_definitions(${_pokemon_target} PRIVATE CROSSINK_ENABLE_POKEMON=1)
+endforeach()
 add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_catalog_paging)
 add_subdirectory(plugin_http_policy)

@@ -27,9 +27,15 @@
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
 #include "sync/SyncPending.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include <PokemonTracker.h>
+#endif
 
 class XtcReaderActivity final : public Activity {
   PluginReaderEvents pluginEvents;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::PokemonTurnVerifier pokemonTurnVerifier;
+#endif
   ReaderUtils::DeferredGrayscalePlanes deferredGrayscalePlanes;
 #ifdef SIMULATOR
   friend struct ReaderMenuOrientationSmokeTest;

@@ -26,6 +26,9 @@
 #include "activities/boot_sleep/SleepCoverAssets.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonService.h"
+#endif
 
 namespace {
 constexpr size_t CHUNK_SIZE = 8 * 1024;  // 8KB chunk for reading
@@ -148,6 +151,10 @@ void TxtReaderActivity::onEnter() {
     return;
   }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().beginReadingSession();
+#endif
+
   sdFontSystem.ensureLoaded(renderer);
   showOpeningFeedback();
 
@@ -174,6 +181,9 @@ void TxtReaderActivity::onEnter() {
 }
 
 void TxtReaderActivity::onExit() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().flushOnExit(static_cast<uint32_t>(millis()));
+#endif
   mappedInput.setReaderTouchscreenOverride(false);
   Activity::onExit();
   if (auto* fontCache = renderer.getFontCacheManager()) {
@@ -205,6 +215,15 @@ bool TxtReaderActivity::handleFrontlightPanelResult(const FrontlightPanelResult&
 }
 
 void TxtReaderActivity::loop() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::VerifiedTurn pokemonTurn{};
+  if (pokemonTurnVerifier.consume(pokemonTurn)) {
+    auto& service = pokemon::devicePokemonService();
+    service.setBookProgressPercent(pokemonTurn.bookProgressPercent);
+    service.onSuccessfulPageTurn(pokemonTurn.renderedAtMs);
+  }
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
   pluginEvents.pollWhenIdle(getCurrentBookPath());
   if (quickActionsPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
 #if CROSSINK_APP_CAP_TOUCH
@@ -356,6 +375,10 @@ void TxtReaderActivity::requestPageTurn(const bool previous, const bool next) {
     } else {
       return;
     }
+#if defined(CROSSINK_ENABLE_POKEMON)
+    const int percent = totalPages > 0 ? ((currentPage + 1) * 100 + totalPages / 2) / totalPages : 0;
+    pokemonTurnVerifier.request(static_cast<uint8_t>(std::clamp(percent, 0, 100)));
+#endif
   }
   requestUpdate();
 }
@@ -839,11 +862,18 @@ void TxtReaderActivity::render(RenderLock&&) {
   // Load current page content
   size_t offset = pageOffsets[currentPage];
   size_t nextOffset;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  const bool pageLoaded = loadPageAtOffset(offset, &currentPageLines, nextOffset);
+#else
   loadPageAtOffset(offset, &currentPageLines, nextOffset);
+#endif
   showOpeningFeedback();
 
   renderer.clearScreen(ReaderUtils::readerBackgroundColor());
   renderPage();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (pageLoaded) pokemonTurnVerifier.renderSucceeded(static_cast<uint32_t>(millis()));
+#endif
 
   if (!queueProgressSave()) {
     LOG_ERR("TRS", "Failed to save debounced reader progress");
@@ -1389,6 +1419,9 @@ ScreenshotInfo TxtReaderActivity::getScreenshotInfo() const {
 void TxtReaderActivity::saveProgressBeforeRestart() {
   // Silent network-mode restarts skip onExit(); coordinate with the render task.
   RenderLock lock(*this);
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
   if (!(flushQueuedProgress())) {
     LOG_ERR("READER", "Failed to save progress before restart");
   }

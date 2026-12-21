@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- Port Xteink Pokémon Lite (`v0.2.0`, reading-only Kanto 151 leveler/collector from `v0.1.1`) onto CrossInk `2.1.0` (`v2.1.0-rc-2`) as a universal Xteink X3 & X4 build (`pokemon-x3` and `pokemon-simulator-X3`) while preserving 100% compatibility with `/.crosspoint/pokemon-a.bin` & `pokemon-b.bin` saves and zero impact on stock `default` firmware.
+
+### Fixed
+
+- Replace unsupported Unicode gender symbols (`♀`/`♂`) and curly apostrophe in Kanto species metadata with UI-font-safe ASCII (`Nidoran (F)`, `Nidoran (M)`, `Farfetch'd`) so species names never render with `?` fallback glyphs.
+
 ## [v2.1.0] - 2026-12-14
 
 ### Added

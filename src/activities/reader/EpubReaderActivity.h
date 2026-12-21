@@ -45,6 +45,9 @@
 #include "components/OptionPopup.h"
 #include "sync/KeptPosition.h"
 #include "sync/SyncPending.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include <PokemonTracker.h>
+#endif
 #if CROSSINK_APP_CAP_TOUCH
 #include "activities/reader/ReaderPinchGesture.h"
 #endif
@@ -61,6 +64,9 @@ struct SleepSyncBook;
 class EpubReaderActivity final : public Activity {
   SleepSyncBook* sleepSyncBook = nullptr;
   PluginReaderEvents pluginEvents;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::PokemonTurnVerifier pokemonTurnVerifier;
+#endif
 #ifdef SIMULATOR
   friend struct BookmarkListSmokeTest;
   friend struct ReaderMenuOrientationSmokeTest;

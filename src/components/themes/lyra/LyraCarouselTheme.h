@@ -60,6 +60,9 @@ class LyraCarouselTheme : public LyraTheme {
   // Home uses this same geometry to consume swipes that start over the menu.
   static Rect buttonMenuTouchRect(const GfxRenderer& renderer, int buttonCount);
   void registerButtonMenuTouchTargets(const GfxRenderer& renderer, int buttonCount) const;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  Rect homeAccessoryRect(const GfxRenderer& renderer, int height) const;
+#endif
   void drawCarouselBorder(GfxRenderer& renderer, Rect coverRect, const std::vector<RecentBook>& recentBooks,
                           int centerIdx, bool inCarouselRow) const override;
   void drawList(const GfxRenderer& renderer, Rect rect, int itemCount, int selectedIndex,

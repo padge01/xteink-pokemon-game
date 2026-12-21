@@ -627,7 +627,15 @@ inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 1;
 inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 0;
 #endif
 
-inline size_t getBaseSettingsCapacity() { return BASE_SETTINGS_CAPACITY + 7 + SLIDE_SWITCH_SETTINGS_COUNT; }
+#if defined(CROSSINK_ENABLE_POKEMON)
+inline constexpr size_t POKEMON_SETTINGS_COUNT = 1;
+#else
+inline constexpr size_t POKEMON_SETTINGS_COUNT = 0;
+#endif
+
+inline size_t getBaseSettingsCapacity() {
+  return BASE_SETTINGS_CAPACITY + 7 + SLIDE_SWITCH_SETTINGS_COUNT + POKEMON_SETTINGS_COUNT;
+}
 
 using SettingVisitor = void (*)(SettingInfo&&, void*);
 // Inspect or move each descriptor during the callback; borrowed references expire on return.

@@ -45,6 +45,11 @@
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/minimal/MinimalTheme.h"
 #include "fontIds.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "PokemonDashboardLayout.h"
+#include "activities/pokemon/PokemonActivity.h"
+#include "components/pokemon/PokemonHomeAccessory.h"
+#endif
 
 namespace {
 constexpr uint32_t CAROUSEL_CACHE_MAGIC = 0x43434152;  // "CCAR"
@@ -66,6 +71,9 @@ enum class HomeMenuAction {
   ReadingStats,
   Bookmarks,
   FileTransfer,
+#if defined(CROSSINK_ENABLE_POKEMON)
+  Pokemon,
+#endif
   Settings,
 };
 
@@ -76,7 +84,11 @@ struct HomeMenuEntry {
 };
 
 struct HomeMenuEntries {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  static constexpr int kCapacity = 9;
+#else
   static constexpr int kCapacity = 8;
+#endif
   std::array<HomeMenuEntry, kCapacity> entries{};
   int count = 0;
 
@@ -253,6 +265,9 @@ void appendHomeMenuItems(HomeMenuEntries& items, bool hasPlugins, bool hasReadin
   }
 
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
+#if defined(CROSSINK_ENABLE_POKEMON)
+  items.push({tr(STR_POKEMON), UIIcon::Pokemon, HomeMenuAction::Pokemon});
+#endif
   items.push({tr(STR_SETTINGS_TITLE), Settings, HomeMenuAction::Settings});
 }
 
@@ -281,6 +296,9 @@ HomeMenuEntries buildMinimalMenuItems(bool hasPlugins, bool hasReadingStats, boo
   }
 
   items.push({tr(STR_FILE_TRANSFER), Transfer, HomeMenuAction::FileTransfer});
+#if defined(CROSSINK_ENABLE_POKEMON)
+  items.push({tr(STR_POKEMON), UIIcon::Pokemon, HomeMenuAction::Pokemon});
+#endif
   return items;
 }
 
@@ -510,10 +528,21 @@ CarouselCache gCarouselCache;
 static_assert(HomeActivity::kMaxCachedBooks >= LyraCarouselMetrics::values.homeRecentBooksCount,
               "kMaxCachedBooks must cover all carousel slots");
 
+int HomeActivity::coverGridTabCount() const {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  return 5 + hasPlugins;
+#else
+  return 4 + hasPlugins;
+#endif
+}
+
 int HomeActivity::getMenuItemCount() const {
-  if (coverGridUi) return static_cast<int>(recentBooks.size()) + (4 + hasPlugins);
+  if (coverGridUi) return static_cast<int>(recentBooks.size()) + coverGridTabCount();
   const auto& metrics = UITheme::getInstance().getMetrics();
   int count = 4;  // File Browser, Library, File transfer, Settings
+#if defined(CROSSINK_ENABLE_POKEMON)
+  ++count;
+#endif
   if (!metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
     count += getVisibleRecentBookCount();
   } else if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
@@ -807,6 +836,13 @@ void HomeActivity::onEnter() {
   }
 
   Activity::onEnter();
+
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemonDashboard_ = {};
+  if (SETTINGS.pokemonHomeScreen != 0 && pokemon::pokemonHomeAccessorySupported(SETTINGS.uiTheme)) {
+    pokemon::devicePokemonService().loadDashboardSnapshot(pokemonDashboard_);
+  }
+#endif
 
   hasPlugins = SETTINGS.pluginsEnabled != 0;
   if (UITheme::hasCoverGridHome()) {
@@ -1545,10 +1581,10 @@ void HomeActivity::loop() {
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Up}, [&] { cycleBand(0, bookCount, -1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Down}, [&] { cycleBand(0, bookCount, 1); });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Left}, [this, &cycleBand] {
-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, -1);
+      cycleBand(static_cast<int>(recentBooks.size()), coverGridTabCount(), -1);
     });
     buttonNavigator.onPressAndContinuous({MappedInputManager::Button::Right}, [this, &cycleBand] {
-      cycleBand(static_cast<int>(recentBooks.size()), 4 + hasPlugins, 1);
+      cycleBand(static_cast<int>(recentBooks.size()), coverGridTabCount(), 1);
     });
     return;
   }
@@ -1609,6 +1645,11 @@ void HomeActivity::loop() {
           case HomeMenuAction::FileTransfer:
             onFileTransferOpen();
             break;
+#if defined(CROSSINK_ENABLE_POKEMON)
+          case HomeMenuAction::Pokemon:
+            onPokemonOpen();
+            break;
+#endif
           case HomeMenuAction::ContinueReading:
           case HomeMenuAction::Settings:
             break;
@@ -1853,6 +1894,11 @@ void HomeActivity::loop() {
       case HomeMenuAction::FileTransfer:
         onFileTransferOpen();
         break;
+#if defined(CROSSINK_ENABLE_POKEMON)
+      case HomeMenuAction::Pokemon:
+        onPokemonOpen();
+        break;
+#endif
       case HomeMenuAction::Settings:
         onSettingsOpen();
         break;
@@ -2135,8 +2181,20 @@ void HomeActivity::activateCoverGridSelection() {
       }
       break;
     case 4:
-      if (hasPlugins) onSettingsOpen();
+      if (hasPlugins) {
+        onSettingsOpen();
+      }
+#if defined(CROSSINK_ENABLE_POKEMON)
+      else {
+        onPokemonOpen();
+      }
+#endif
       break;
+#if defined(CROSSINK_ENABLE_POKEMON)
+    case 5:
+      if (hasPlugins) onPokemonOpen();
+      break;
+#endif
   }
 }
 
@@ -2188,6 +2246,11 @@ void HomeActivity::render(RenderLock&&) {
     renderer.displayBuffer(initialRefreshMode);
     initialRefreshMode = HalDisplay::FAST_REFRESH;
   };
+#if defined(CROSSINK_ENABLE_POKEMON)
+  bool showPokemonAccessory = pokemon::pokemonHomeAccessoryVisible(
+      SETTINGS.pokemonHomeScreen != 0, pokemon::pokemonHomeAccessorySupported(SETTINGS.uiTheme),
+      pokemonDashboard_.leader.recordId != 0);
+#endif
 
   if (coverGridUi) {
     renderer.clearScreen();
@@ -2255,6 +2318,14 @@ void HomeActivity::render(RenderLock&&) {
                           tr(STR_SETTINGS_SHORT), recentBooks.empty() ? "" : tr(STR_READ));
     }
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+    if (showPokemonAccessory) {
+      constexpr int bandHeight = pokemon::kPokemonHomeAccessoryHeight;
+      pokemon::drawPokemonHomeAccessory(renderer, pokemonDashboard_,
+                                        Rect{safe.x, safe.y + safe.height - bandHeight, safe.width, bandHeight});
+    }
+#endif
+
     displayHomeBuffer();
 
     if (!recentsLoaded && !recentsLoading) {
@@ -2307,6 +2378,14 @@ void HomeActivity::render(RenderLock&&) {
       const auto labels = mappedInput.mapLabels(tr(STR_READ), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
       GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+      if (showPokemonAccessory) {
+        pokemon::drawPokemonHomeAccessory(
+            renderer, pokemonDashboard_,
+            carouselTheme.homeAccessoryRect(renderer, pokemon::kPokemonHomeAccessoryHeight));
+      }
+#endif
+
       displayHomeBuffer();
       if (saveViewedFrame) saveCarouselFrameToDisk(gCarouselCache.keyHash, bookCount, centerIdx, slotIdx);
       // Mirror the slow path: Home is already on the panel before SD work starts.
@@ -2332,6 +2411,11 @@ void HomeActivity::render(RenderLock&&) {
         metrics.verticalSpacing + menuRows * metrics.menuRowHeight + std::max(0, menuRows - 1) * metrics.menuSpacing;
     const int maxCoverHeight = safe.y + safe.height - homeTop - metrics.homeMenuTopOffset - requiredMenuHeight;
     homeCoverTileHeight = std::clamp(maxCoverHeight, 0, metrics.homeCoverTileHeight);
+#if defined(CROSSINK_ENABLE_POKEMON)
+    const auto accessorySizing = pokemon::classicHomeAccessorySizing(homeCoverTileHeight, showPokemonAccessory);
+    homeCoverTileHeight = accessorySizing.coverHeight;
+    showPokemonAccessory = accessorySizing.accessoryHeight != 0;
+#endif
   }
 
   GUI.drawHeader(renderer, UITheme::getHeaderRect(renderer, metrics.homeTopPadding),
@@ -2351,7 +2435,21 @@ void HomeActivity::render(RenderLock&&) {
                           std::bind(&HomeActivity::storeCoverBuffer, this),
                           hasAnyBookStats(currentBookStats) ? &currentBookStats : nullptr, currentBookProgressPercent);
 
-  const int menuStartY = homeTop + homeCoverTileHeight + metrics.homeMenuTopOffset;
+  int menuStartY = homeTop + homeCoverTileHeight + metrics.homeMenuTopOffset;
+#if defined(CROSSINK_ENABLE_POKEMON)
+  if (showPokemonAccessory) {
+    constexpr int bandHeight = pokemon::kPokemonHomeAccessoryHeight;
+    if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::LYRA_CAROUSEL) {
+      const auto& carouselTheme = static_cast<const LyraCarouselTheme&>(GUI);
+      pokemon::drawPokemonHomeAccessory(renderer, pokemonDashboard_,
+                                        carouselTheme.homeAccessoryRect(renderer, bandHeight));
+    } else {
+      const int bandY = homeTop + homeCoverTileHeight + 2;
+      pokemon::drawPokemonHomeAccessory(renderer, pokemonDashboard_, Rect{safe.x, bandY, safe.width, bandHeight});
+      menuStartY += pokemon::kPokemonHomeAccessoryFollowingOffset;
+    }
+  }
+#endif
   const int menuEndY = safe.y + safe.height;
   const int menuHeight = std::max(0, menuEndY - menuStartY);
 
@@ -2445,6 +2543,23 @@ void HomeActivity::onContinueReading() {
 void HomeActivity::onLibraryOpen() { activityManager.goToLibrary(); }
 
 void HomeActivity::onSettingsOpen() { activityManager.goToSettings(); }
+
+#if defined(CROSSINK_ENABLE_POKEMON)
+void HomeActivity::onPokemonOpen() {
+  auto pokemon = makeUniqueNoThrow<PokemonActivity>(renderer, mappedInput);
+  if (!pokemon) {
+    LOG_ERR("HOME", "Could not allocate Pokemon activity");
+    return;
+  }
+  startActivityForResult(std::move(pokemon), [this](const ActivityResult&) {
+    pokemonDashboard_ = {};
+    if (SETTINGS.pokemonHomeScreen != 0 && pokemon::pokemonHomeAccessorySupported(SETTINGS.uiTheme)) {
+      pokemon::devicePokemonService().loadDashboardSnapshot(pokemonDashboard_);
+    }
+    requestUpdate();
+  });
+}
+#endif
 
 void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 

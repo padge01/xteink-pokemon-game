@@ -100,6 +100,9 @@
 #include "clippings/ClippingsManager.h"
 #include "components/TouchRegistry.h"
 #include "components/UITheme.h"
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "pokemon/PokemonService.h"
+#endif
 #if CROSSINK_APP_CAP_TOUCH
 #include "components/TouchHeaderBackButton.h"
 #endif
@@ -2700,6 +2703,9 @@ void EpubReaderActivity::onEnter() {
   // instead would leave reader mode and the bookmark/clipping stores unbalanced.
   captureGlobalReaderSettings();
   loadBookReaderSettings();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().beginReadingSession();
+#endif
   ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
   epub->setupCacheDir();
   {
@@ -2879,6 +2885,9 @@ void EpubReaderActivity::updateRecentBookEntry() const {
 }
 
 void EpubReaderActivity::onExit() {
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().flushOnExit(static_cast<uint32_t>(millis()));
+#endif
   flushFirstOpenRecents();
   nextChapterBuild.reset();
   sdFontSystem.setContentSizeScales({512, 192});
@@ -3766,6 +3775,15 @@ void EpubReaderActivity::loop() {
   }
   if (mappedInput.hasPendingActivity() || RenderLock::peek()) statsSaveDelay.defer(millis());
   pluginEvents.pollWhenIdle(getCurrentBookPath());
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::VerifiedTurn pokemonTurn{};
+  if (pokemonTurnVerifier.consume(pokemonTurn)) {
+    auto& service = pokemon::devicePokemonService();
+    service.setBookProgressPercent(pokemonTurn.bookProgressPercent);
+    service.onSuccessfulPageTurn(pokemonTurn.renderedAtMs);
+  }
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
   flushPendingSyncMark();
   if (keptOffer && !keptOfferShown && offerKeptPosition()) return;
   if (!hyphenationPackChecked && checkHyphenationPack()) return;
@@ -6988,6 +7006,11 @@ void EpubReaderActivity::pageTurn(RenderLock& lock, bool isForwardTurn, const ch
     requestUpdate();
     return;
   }
+#if defined(CROSSINK_ENABLE_POKEMON)
+  const bool trackPokemonTurn = source == nullptr || std::strcmp(source, "auto") != 0;
+  const int pokemonPreviousSpine = currentSpineIndex;
+  const int pokemonPreviousPage = section ? section->currentPage : -1;
+#endif
   if (isForwardTurn) {
     refreshBookPageEstimate();
     const bool hadStablePosition =
@@ -7072,6 +7095,12 @@ void EpubReaderActivity::pageTurn(RenderLock& lock, bool isForwardTurn, const ch
   idleTtfLookahead.noteTurn(isForwardTurn, currentSpineIndex, section ? section->currentPage : -1);
 #endif
   lastPageTurnTime = millis();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  const int pokemonCurrentPage = section ? section->currentPage : -1;
+  if (trackPokemonTurn && (currentSpineIndex != pokemonPreviousSpine || pokemonCurrentPage != pokemonPreviousPage)) {
+    pokemonTurnVerifier.request(static_cast<uint8_t>(std::clamp(getCurrentBookProgressPercent() + 0.5f, 0.0f, 100.0f)));
+  }
+#endif
   requestUpdate();
 }
 
@@ -8022,6 +8051,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     }
     pageBufferStale.store(false, std::memory_order_relaxed);
     lastRenderCompleteMs = millis();
+#if defined(CROSSINK_ENABLE_POKEMON)
+    pokemonTurnVerifier.renderSucceeded(static_cast<uint32_t>(lastRenderCompleteMs));
+#endif
     if (!firstOpenPagePresented.exchange(true, std::memory_order_acq_rel)) {
       section->logFirstPageChapterStaging();
       LOG_DBG("OPEN", "Presented first EPUB page (%d:%d)", currentSpineIndex, section->currentPage);
@@ -10193,6 +10225,9 @@ std::optional<StrId> EpubReaderActivity::checkpointBeforeRestart() {
   // Release both incremental builders' handles before the first checkpoint write.
   if (section) section->releaseBuildFile();
   if (nextChapterBuild) nextChapterBuild->releaseBuildFile();
+#if defined(CROSSINK_ENABLE_POKEMON)
+  pokemon::devicePokemonService().checkpointIfDue(static_cast<uint32_t>(millis()));
+#endif
 
   std::optional<StrId> error;
   if (!checkpointReadingStatsBeforeRestart()) error = StrId::STR_SAVE_READING_STATS_FAILED;

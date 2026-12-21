@@ -1,5 +1,9 @@
 #include "LyraTheme.h"
 
+#if defined(CROSSINK_ENABLE_POKEMON)
+#include "components/pokemon/PokemonHomeIcon.h"
+#endif
+
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
 #include <HalPowerManager.h>
@@ -52,6 +56,10 @@ int mainMenuIconYOffset(const UIIcon icon) {
       return -2;
     case UIIcon::Library:
       return -4;
+#if defined(CROSSINK_ENABLE_POKEMON)
+    case UIIcon::Pokemon:
+      return 0;
+#endif
     case UIIcon::Opds:
     case UIIcon::Plugins:
       return -4;
@@ -79,6 +87,10 @@ const freeink::Icon* LyraTheme::iconForName(UIIcon icon, uint32_t size) {
         return &icon_landmark_24;
       case UIIcon::Opds:
         return &icon_lyra_library_24;
+#if defined(CROSSINK_ENABLE_POKEMON)
+      case UIIcon::Pokemon:
+        return &pokemon::homeIcon;
+#endif
       case UIIcon::Plugins:
         return &icon_puzzle_24;
       default:
@@ -104,6 +116,10 @@ const freeink::Icon* LyraTheme::iconForName(UIIcon icon, uint32_t size) {
         return &icon_landmark_32;
       case UIIcon::Opds:
         return &icon_lyra_library_32;
+#if defined(CROSSINK_ENABLE_POKEMON)
+      case UIIcon::Pokemon:
+        return &pokemon::homeIcon;
+#endif
       case UIIcon::Plugins:
         return &icon_puzzle_32;
       case UIIcon::Wifi:
