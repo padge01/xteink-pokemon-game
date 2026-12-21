@@ -5,6 +5,7 @@ export function selectReleaseAssets(release) {
   const assets = release?.assets ?? [];
   const fullInstall =
     assets.find((asset) => /^xteink-pokemon-x3-x4-full-v.+\.zip$/.test(asset.name))
+    ?? assets.find((asset) => /^xteink-pokemon-lite-x3-x4-v.+\.zip$/.test(asset.name))
     ?? assets.find((asset) => /^xteink-pokemon-x3-full-v.+\.zip$/.test(asset.name));
   const firmware =
     assets.find((asset) => asset.name === 'firmware-x3-x4.bin')

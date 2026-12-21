@@ -29,7 +29,8 @@ test('page states X3 and X4 compatibility, inline tabs, and v0.1 link', () => {
   assert.match(installPage, /data-tab="x3"/i);
   assert.match(installPage, /data-tab="x4"/i);
   assert.match(installPage, /data-tab="wifi"/i);
-  assert.match(installPage, /release=v0\.1\.1/i);
+  assert.match(installPage, /release=v0\.2\.0/i);
+  assert.match(installPage, /release=v0\.1\.2/i);
 });
 
 test('public installer uses release language', () => {

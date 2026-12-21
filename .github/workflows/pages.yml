@@ -37,6 +37,7 @@ jobs:
         run: |
           mkdir _site
           cp site/index.html site/install.html site/style.css site/release-client.js site/hero-banner.png _site/
+          cp -r site/assets _site/
 
       - uses: actions/upload-pages-artifact@v4
         with:

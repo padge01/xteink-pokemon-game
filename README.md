@@ -37,9 +37,14 @@ Use the **[guided install page](https://padge01.github.io/xteink-pokemon-game/in
 
 Future updates only need `firmware-x3-x4.bin` uploaded over Wi-Fi File Transfer.
 
-## Looking for v0.1?
+## Looking for the original v0.1 leveler?
 
-If you prefer the original reading-only Pokémon leveler without battles or the Kanto map, **v0.1.1** is still available (X3-only on CrossInk 1.5), and an updated CrossInk 2.1 version is on the way. See the [v0.1 Leveler Guide](./docs/pokemon/v0.1-guide.md).
+If you prefer the original reading-only Pokémon leveler without battles or the Kanto map, two editions are available alongside v1.0:
+
+- **[v0.2.0 Lite](https://github.com/padge01/xteink-pokemon-game/releases/tag/v0.2.0)** ([installer](https://padge01.github.io/xteink-pokemon-game/install.html?release=v0.2.0)): original reading leveler on CrossInk 2.1 for X3 & X4
+- **[v0.1.2 Legacy](https://github.com/padge01/xteink-pokemon-game/releases/tag/v0.1.2)** ([installer](https://padge01.github.io/xteink-pokemon-game/install.html?release=v0.1.2)): original reading leveler on CrossInk 1.5 for X3 only
+
+See the [v0.1 Leveler Guide](./docs/pokemon/v0.1-guide.md) for details.
 
 ## Docs & Source
 
