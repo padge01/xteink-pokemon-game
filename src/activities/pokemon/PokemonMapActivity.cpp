@@ -7,13 +7,14 @@
 
 namespace pokemon {
 void PokemonMapActivity::move(int delta) {
+  const bool caveOpen = state.battleProgress >= CHAMPION_GYM_INDEX;
   do {
     PokemonScreen::move(delta);
-  } while (!mapAreaUnlocked(state.map, selected, state.battleProgress));
+  } while (selected == MAP_CERULEAN_CAVE && !caveOpen);
 }
 
 void PokemonMapActivity::choose() {
-  if (selected == state.map.area) return;
+  if (selected == state.map.area || !mapAreaUnlocked(state.map, selected, state.battleProgress)) return;
   if (paused()) {
     notice = tr(STR_POKEMON_PAUSED);
     return;
@@ -120,7 +121,8 @@ void PokemonMapActivity::paint() {
   terrain();
   const auto& area = *kantoArea(selected);
   int y = ui.dialogue(208, nullptr, false);
-  const bool fly = selected != state.map.area;
+  const bool unlocked = mapAreaUnlocked(state.map, selected, state.battleProgress);
+  const bool fly = unlocked && selected != state.map.area;
   const bool resetsSteps = fly && state.map.steps > 0;
   char line[64];
   upper(line, sizeof(line), area.name);
@@ -137,10 +139,12 @@ void PokemonMapActivity::paint() {
   }
   ui.text(48, y + (resetsSteps ? 76 : 90), line, 2, Align::Left, ui.w - 96);
   if (resetsSteps) ui.text(48, y + 110, tr(STR_POKEMON_RESETS_STEPS), 2, Align::Left, ui.w - 96);
-  if (fly)
+  if (selected == state.map.area)
+    ui.text(48, y + 151, tr(STR_POKEMON_YOU_ARE_HERE), 2, Align::Left, ui.w - 96);
+  else if (fly)
     row(78, y + 151, tr(STR_POKEMON_FLY_HERE), true, ui.w - 118);
   else
-    ui.text(48, y + 151, tr(STR_POKEMON_YOU_ARE_HERE), 2, Align::Left, ui.w - 96);
+    ui.text(48, y + 151, tr(STR_POKEMON_NOT_VISITED), 2, Align::Left, ui.w - 96);
   ui.footer(fly ? tr(STR_POKEMON_FLY) : nullptr, true);
 }
 }  // namespace pokemon
