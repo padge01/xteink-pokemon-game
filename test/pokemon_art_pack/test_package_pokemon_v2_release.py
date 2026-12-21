@@ -41,17 +41,26 @@ def write_bmp(path: Path, width: int, height: int) -> None:
 class PokemonArtPackTest(unittest.TestCase):
     def make_complete_source(self, root: Path) -> Path:
         source = root / "source"
-        for relative, dimensions in PACKAGE.expected_art().items():
-            write_bmp(source / relative, *dimensions)
+        for relative, (min_w, max_w, min_h, max_h) in PACKAGE.expected_yellow_art().items():
+            write_bmp(source / relative, max_w, max_h)
         return source
 
-    def test_release_requires_both_pokedex_orientations_for_every_species(self) -> None:
+    def test_release_requires_both_pokedex_orientations_and_full_yellow_pack(self) -> None:
         expected = PACKAGE.expected_art()
         self.assertEqual(expected[Path("pokedex/portrait/001.bmp")], (472, 708))
         self.assertEqual(expected[Path("pokedex/landscape/001.bmp")], (288, 432))
         self.assertEqual(expected[Path("pokedex/portrait/151.bmp")], (472, 708))
         self.assertEqual(expected[Path("pokedex/landscape/151.bmp")], (288, 432))
         self.assertEqual(len(expected), 614)
+        yellow = PACKAGE.expected_yellow_art()
+        self.assertEqual(len(yellow), 1269)
+        self.assertEqual(yellow[Path("trainers/red.bmp")], (1, 240, 1, 240))
+        self.assertEqual(yellow[Path("heroes/items/master-ball.bmp")], (1, 64, 1, 64))
+        self.assertEqual(yellow[Path("ui/badges.bmp")], (192, 192, 24, 24))
+        self.assertEqual(yellow[Path("ui/font.bmp")], (128, 128, 56, 56))
+        self.assertEqual(yellow[Path("items/poke-ball.bmp")], (18, 18, 18, 18))
+        self.assertEqual(yellow[Path("backs/001.bmp")], (1, 144, 1, 144))
+        self.assertEqual(yellow[Path("ui/151-5.bmp")], (1, 280, 1, 280))
 
     def test_bmp_validation_rejects_header_without_pixel_payload(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -68,28 +77,30 @@ class PokemonArtPackTest(unittest.TestCase):
     def test_release_filters_dirty_source_and_verifies_exact_output(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = root / "source"
-            for relative, dimensions in PACKAGE.expected_art().items():
-                write_bmp(source / relative, *dimensions)
+            source = self.make_complete_source(root)
             write_bmp(source / "sprites/152.bmp", 40, 30)
             write_bmp(source / "egg.bmp", 40, 30)
 
             with self.assertRaisesRegex(ValueError, "2 extra"):
-                PACKAGE.validate_art(source)
+                PACKAGE.validate_yellow_art(source)
 
             firmware = root / "firmware.bin"
             firmware.write_bytes(b"firmware")
             notice = root / "notice.md"
             notice.write_text("asset notice\n", encoding="utf-8")
             output = root / "release"
+            with self.assertRaisesRegex(ValueError, "output must be empty"):
+                PACKAGE.build(source, firmware, notice, source)
             archive = PACKAGE.build(source, firmware, notice, output)
 
             self.assertTrue(archive.is_file())
             PACKAGE.verify(output)
-            self.assertEqual((output / "update.bin").read_bytes(), b"firmware")
-            self.assertFalse((output / "firmware-x3-x4.bin").exists())
+            self.assertEqual((output / "firmware-x3-x4.bin").read_bytes(), b"firmware")
+            self.assertFalse((output / "update.bin").exists())
             self.assertFalse((output / "pokemon/sprites/152.bmp").exists())
             self.assertFalse((output / "pokemon/egg.bmp").exists())
+            self.assertTrue((output / "pokemon/ui/font.bmp").is_file())
+            self.assertTrue((output / "pokemon/backs/151.bmp").is_file())
 
     def test_public_release_contains_firmware_artwork_and_rights_notice(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -104,22 +115,23 @@ class PokemonArtPackTest(unittest.TestCase):
                 source, firmware, notice, "0.1.0-RC", root / "dist"
             )
 
-            self.assertEqual(full_zip.name, "xteink-pokemon-x3-full-v0.1.0-RC.zip")
-            self.assertEqual(
-                firmware_asset.name, "xteink-pokemon-x3-firmware-v0.1.0-RC.bin"
-            )
+            self.assertEqual(full_zip.name, "xteink-pokemon-x3-x4-full-v0.1.0-RC.zip")
+            self.assertEqual(firmware_asset.name, "firmware-x3-x4.bin")
             self.assertEqual(sums.name, "SHA256SUMS.txt")
             self.assertEqual(firmware_asset.read_bytes(), b"tested firmware")
 
             with zipfile.ZipFile(full_zip) as package:
                 names = set(package.namelist())
-                self.assertEqual(package.read("update.bin"), b"tested firmware")
+                self.assertEqual(package.read("firmware-x3-x4.bin"), b"tested firmware")
                 self.assertEqual(
                     package.read("RIGHTS_AND_ATTRIBUTION.md"), b"rights and credits\n"
                 )
             self.assertIn("pokemon/manifest.json", names)
             self.assertIn("pokemon/sprites/001.bmp", names)
             self.assertIn("pokemon/pokedex/portrait/151.bmp", names)
+            self.assertIn("pokemon/backs/001.bmp", names)
+            self.assertIn("pokemon/ui/font.bmp", names)
+            self.assertIn("pokemon/items/poke-ball.bmp", names)
             self.assertFalse(any(name.startswith(".crosspoint/pokemon/") for name in names))
             self.assertNotIn(".crosspoint/pokemon-v2-a.bin", names)
             self.assertNotIn(".crosspoint/pokemon-v2-b.bin", names)

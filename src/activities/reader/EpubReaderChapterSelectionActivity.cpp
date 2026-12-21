@@ -3,11 +3,15 @@
 #include <GfxRenderer.h>
 #include <I18n.h>
 
+#include <algorithm>
+
+#include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
+#include "util/InputReleaseGuard.h"
 
 namespace fui = freeink::ui;
 
@@ -19,11 +23,11 @@ EpubReaderChapterSelectionActivity::EpubReaderChapterSelectionActivity(GfxRender
                                                                        MappedInputManager& mappedInput,
                                                                        const std::shared_ptr<Epub>& epub,
                                                                        const std::string& epubPath,
-                                                                       const int currentSpineIndex)
+                                                                       const int currentTocIndex)
     : Activity("EpubReaderChapterSelection", renderer, mappedInput),
       epub(epub),
       epubPath(epubPath),
-      currentSpineIndex(currentSpineIndex),
+      currentTocIndex(currentTocIndex),
       uiTarget(makeUiTarget(renderer)),
       app(uiTarget, uiTarget.deviceContext()) {}
 
@@ -31,16 +35,23 @@ int EpubReaderChapterSelectionActivity::getTotalItems() const { return epub->get
 
 void EpubReaderChapterSelectionActivity::onEnter() {
   Activity::onEnter();
+  {
+    RenderLock lock(*this);
+    filenameFontSystem.refreshIfLoaded(renderer);
+  }
+  ignoreInitialUpRelease = mappedInput.isPhysicalPressed(MappedInputManager::Button::Up);
+  ignoreInitialDownRelease = mappedInput.isPhysicalPressed(MappedInputManager::Button::Down);
   mappedInput.setReaderTouchscreenOverride(true);
-  if (!epub) return;
 
-  selectorIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
+  // epub is a required collaborator: the caller dereferences it before constructing
+  // this activity, and loop()/render() use it unguarded on every frame.
+  selectorIndex = currentTocIndex;
   if (selectorIndex < 0) selectorIndex = 0;
   topIndex = 0;
   visibleRows = 1;
   initialViewportPending = true;
   uiReady = false;
-  app.setTheme(uiThemeTokens(uiTarget));
+  applySharedUiTheme(app, uiTarget);
   app.on(ACTION_ROW, &EpubReaderChapterSelectionActivity::onRowEvent, this);
   app.setScreen(&EpubReaderChapterSelectionActivity::chapterScreen, this);
   requestUpdate();
@@ -72,11 +83,17 @@ void EpubReaderChapterSelectionActivity::onRowEvent(const fui::ActionEvent& even
 }
 
 void EpubReaderChapterSelectionActivity::loop() {
+  // A held side shortcut opens this list before its release. Keep that hold
+  // from scrolling the new list or selecting a different chapter.
+  if (InputReleaseGuard::consumeInitialRelease(mappedInput, MappedInputManager::Button::Up, ignoreInitialUpRelease) ||
+      InputReleaseGuard::consumeInitialRelease(mappedInput, MappedInputManager::Button::Down,
+                                               ignoreInitialDownRelease)) {
+    return;
+  }
+
   const int totalItems = getTotalItems();
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const Rect header{safe.x, safe.y + metrics.topPadding, safe.width,
-                    TouchHeaderBackButton::height(metrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, safe);
   if (TouchHeaderBackButton::wasTapped(mappedInput, header) ||
       mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     ActivityResult result;
@@ -132,56 +149,61 @@ void EpubReaderChapterSelectionActivity::chapterScreen(UiApp::ScreenType& screen
 void EpubReaderChapterSelectionActivity::buildChapterScreen(UiApp::ScreenType& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  screen.setContentMargin(fui::Insets{
-      static_cast<int16_t>(safe.y + metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput)),
-      static_cast<int16_t>(renderer.getScreenWidth() - safe.x - safe.width),
-      static_cast<int16_t>(renderer.getScreenHeight() - safe.y - safe.height), static_cast<int16_t>(safe.x)});
+  setUiContentMargin(screen, renderer,
+                     fui::Insets{static_cast<int16_t>(TouchHeaderBackButton::contentTop(renderer, mappedInput, safe.y)),
+                                 static_cast<int16_t>(renderer.getScreenWidth() - safe.x - safe.width),
+                                 static_cast<int16_t>(renderer.getScreenHeight() - safe.y - safe.height),
+                                 static_cast<int16_t>(safe.x)});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   const int totalItems = getTotalItems();
-  std::vector<std::string> labels(totalItems);
-  std::vector<fui::ListItem> items;
-  items.reserve(totalItems);
-  for (int i = 0; i < totalItems; ++i) {
-    const auto item = epub->getTocItem(i);
-    labels[i] = std::string((item.level - 1) * 2, ' ') + item.title;
-    fui::ListItem row;
-    row.label = labels[i].c_str();
-    row.actionValue = static_cast<int16_t>(i);
-    items.push_back(row);
-  }
-
+  FilenameUiFontScope fonts(uiTarget, renderer);
   fui::ListProps props;
-  props.items = items.data();
-  props.count = static_cast<uint16_t>(items.size());
-  props.selectedIndex = static_cast<int16_t>(selectorIndex);
-  props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
   props.labelText = screen.theme().bodyText;
   const auto rows = configureUiList(props, screen.theme(), screen.body());
   visibleRows = rows > 0 ? rows : 1;
   topIndex = initialViewportPending ? followListSelection(selectorIndex, 0, visibleRows, totalItems)
                                     : scrollListBy(topIndex, 0, visibleRows, totalItems);
   initialViewportPending = false;
-  props.topIndex = static_cast<uint16_t>(topIndex);
+
+  const size_t drawCount =
+      std::min({static_cast<size_t>(visibleRows), CHAPTER_WINDOW_SIZE, static_cast<size_t>(totalItems - topIndex)});
+  for (size_t i = 0; i < drawCount; ++i) {
+    const auto item = epub->getTocItem(topIndex + static_cast<int>(i));
+    const size_t indent = item.level > 0 ? static_cast<size_t>(item.level - 1) * 2 : 0;
+    labelWindow[i].assign(indent, ' ');
+    labelWindow[i] += item.title;
+    itemWindow[i] = fui::ListItem{};
+    itemWindow[i].label = labelWindow[i].c_str();
+    itemWindow[i].actionValue = static_cast<int16_t>(topIndex + static_cast<int>(i));
+  }
+
+  props.items = itemWindow.data();
+  props.count = static_cast<uint16_t>(drawCount);
+  props.selectedIndex = static_cast<int16_t>(selectorIndex - topIndex);
+  props.action = ACTION_ROW;
+  props.inputMask = fui::InputTouch;
+  props.topIndex = 0;
   screen.list(props);
+  fui::drawListScrollIndicator(screen.target(), screen.body(), static_cast<size_t>(totalItems), visibleRows, topIndex,
+                               screen.theme().listScrollWidth, screen.theme().listScrollSide,
+                               screen.theme().listScrollInset);
 }
 
 void EpubReaderChapterSelectionActivity::render(RenderLock&&) {
   renderer.clearScreen();
-  const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const Rect header{safe.x, safe.y + metrics.topPadding, safe.width,
-                    TouchHeaderBackButton::height(metrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, safe);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, uiTarget, header, tr(STR_SELECT_CHAPTER), true);
   } else {
     GUI.drawHeader(renderer, header, tr(STR_SELECT_CHAPTER), nullptr, true);
   }
   uiReady = false;
-  app.render();
+  renderUiApp(app, uiTarget);
   uiReady = true;
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const auto labels =
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
   renderer.displayBuffer();
 }

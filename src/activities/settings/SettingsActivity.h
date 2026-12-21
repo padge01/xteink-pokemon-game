@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "CrossPointSettings.h"
+#include "FilenameFontSystem.h"
 #include "activities/Activity.h"
+#include "components/MenuNavigationNote.h"
 #include "components/OptionPopup.h"
 #include "util/ButtonNavigator.h"
 
@@ -22,15 +24,32 @@ enum class SettingAction {
   RemapFrontButtons,
   RemapFrontButtonsReader,
   CustomiseStatusBar,
+  DisplayStatusBar,
+  ScreenCalibration,
+#if FREEINK_DEVICE_EEGO_A4
+  EegoDisplayCalibration,
+#endif
   KOReaderSync,
   OPDSBrowser,
+  Plugins,
   DisplaySleepScreen,
+  DisplayFrontlight,
   ReaderFontOptions,
   ReaderPageLayout,
+  ScreenMargin,
+  QuickActions,
   ControlsPowerButton,
+  ControlsHomeButton,
   ControlsFrontButtons,
   ControlsSideButtons,
+  ControlsTapsGestures,
+  ControlsTwoFingerSwipe,
+  ControlsEdgeGestures,
+  ReleaseNotes,
+  About,
+  PrepareBooksCharging,
   SystemDevice,
+  SystemAdvanced,
   SystemFilesCache,
   SystemReadingStats,
   SystemGlobalStats,
@@ -41,7 +60,12 @@ enum class SettingAction {
   CheckForUpdates,
   SdFirmwareUpdate,
   Language,
+  DownloadLanguages,
+  ManageHyphenation,
+  FilenameFallbackFont,
+  KeyboardLayouts,
   DownloadFonts,
+  TtfRendering,
   ClockSync,
 };
 
@@ -49,15 +73,16 @@ struct SettingInfo {
   StrId nameId;
   SettingType type;
   uint8_t CrossPointSettings::* valuePtr = nullptr;
+  uint16_t CrossPointSettings::* value16Ptr = nullptr;
   std::vector<StrId> enumValues;
   std::vector<uint8_t> enumRawValues;
   std::vector<std::string> enumStringValues;  // runtime alternative to StrId enumValues (for SD card fonts etc.)
   SettingAction action = SettingAction::None;
 
   struct ValueRange {
-    uint8_t min;
-    uint8_t max;
-    uint8_t step;
+    uint16_t min;
+    uint16_t max;
+    uint16_t step;
   };
   ValueRange valueRange = {};
 
@@ -143,7 +168,19 @@ struct SettingInfo {
     return s;
   }
 
-  static SettingInfo String(StrId nameId, char* ptr, size_t maxLen, const char* key = nullptr,
+  static SettingInfo Value16(StrId nameId, uint16_t CrossPointSettings::* ptr, const ValueRange valueRange,
+                             const char* key = nullptr, StrId category = StrId::STR_NONE_OPT) {
+    SettingInfo s;
+    s.nameId = nameId;
+    s.type = SettingType::VALUE;
+    s.value16Ptr = ptr;
+    s.valueRange = valueRange;
+    s.key = key;
+    s.category = category;
+    return s;
+  }
+
+  static SettingInfo String(StrId nameId, const char* ptr, size_t maxLen, const char* key = nullptr,
                             StrId category = StrId::STR_NONE_OPT) {
     SettingInfo s;
     s.nameId = nameId;
@@ -195,33 +232,24 @@ inline std::string settingEnumOptionLabel(const SettingInfo& setting, const uint
                                                   : std::string();
 }
 
-inline uint8_t settingEnumDisplayIndexForRawValue(const SettingInfo& setting, uint8_t rawValue) {
-  if (setting.enumRawValues.empty()) {
-    return rawValue;
-  }
-
-  auto it = std::find(setting.enumRawValues.begin(), setting.enumRawValues.end(), rawValue);
-  if (it == setting.enumRawValues.end()) {
-    return 0;
-  }
-  return static_cast<uint8_t>(std::distance(setting.enumRawValues.begin(), it));
-}
-
-inline uint8_t settingEnumRawValueForDisplayIndex(const SettingInfo& setting, uint8_t displayIndex) {
-  if (setting.enumRawValues.empty()) {
-    return displayIndex;
-  }
-  if (displayIndex >= setting.enumRawValues.size()) {
-    return setting.enumRawValues.front();
-  }
-  return setting.enumRawValues[displayIndex];
-}
-
 inline bool settingShowsNavigationCaret(const SettingInfo& setting) {
-  return setting.type == SettingType::SUBMENU || setting.action == SettingAction::CustomiseStatusBar;
+  return setting.type == SettingType::SUBMENU || setting.action == SettingAction::CustomiseStatusBar ||
+         setting.action == SettingAction::DisplayStatusBar || setting.action == SettingAction::QuickActions ||
+         setting.action == SettingAction::TtfRendering;
 }
 
 class SettingsActivity final : public Activity {
+#ifdef SIMULATOR
+  friend struct ScreenCalibrationSmokeTest;
+  friend struct ReaderDrawerLayoutSmokeTest;
+#endif
+#ifdef SIMULATOR
+  friend struct AssetDownloadSmokeTest;
+#endif
+ public:
+  enum class View : uint8_t { Root, FileBrowser };
+
+ private:
   ButtonNavigator buttonNavigator;
 
   int selectedCategoryIndex = 0;  // Currently selected category
@@ -231,16 +259,24 @@ class SettingsActivity final : public Activity {
   // Per-category settings derived from shared list + device-only actions
   std::vector<SettingInfo> displaySettings;
   std::vector<SettingInfo> displaySleepSettings;
+  std::vector<SettingInfo> displayFrontlightSettings;
   std::vector<SettingInfo> readerSettings;
   std::vector<SettingInfo> readerFontSettings;
   std::vector<SettingInfo> readerPageLayoutSettings;
+  std::vector<SettingInfo> readerScreenMarginSettings;
   std::vector<SettingInfo> controlsSettings;
   std::vector<SettingInfo> controlsPowerSettings;
+  std::vector<SettingInfo> controlsHomeButtonSettings;
   std::vector<SettingInfo> controlsFrontButtonSettings;
   std::vector<SettingInfo> controlsSideButtonSettings;
+  std::vector<SettingInfo> controlsTapsGesturesSettings;
+  std::vector<SettingInfo> controlsTwoFingerSwipeSettings;
+  std::vector<SettingInfo> controlsEdgeGestureSettings;
   std::vector<SettingInfo> systemSettings;
   std::vector<SettingInfo> systemDeviceSettings;
+  std::vector<SettingInfo> systemAdvancedSettings;
   std::vector<SettingInfo> systemFilesCacheSettings;
+  std::vector<SettingInfo> fileBrowserSettings;
   std::vector<SettingInfo> systemReadingStatsSettings;
   std::vector<SettingInfo> systemGlobalStatsSettings;
   const std::vector<SettingInfo>* currentSettings = nullptr;
@@ -250,11 +286,41 @@ class SettingsActivity final : public Activity {
   // The frontlight-panel shortcut opens Settings as a transient Home menu.
   // Its swipe-up closes the screen; regular Settings keeps swipe scrolling.
   bool dismissOnUpSwipe = false;
+  // The frontlight drawer pushes Settings over an active reader. Closing that
+  // instance must pop back to the panel instead of replacing the reader with Home.
+  bool returnToParentOnClose = false;
+  bool touchscreenRecovery = false;
+  View view = View::Root;
+  // Settings can be created over a landscape reader. Its teardown resets the
+  // renderer before this activity enters, so retain the requested layout.
+  GfxRenderer::Orientation entryOrientation;
   bool showSettingSelection = true;
+  bool ttfRenderingChanged = false;
   SettingAction activeSubmenu = SettingAction::None;
   SettingAction parentSubmenu = SettingAction::None;
 
   OptionPopup optionPopup;
+#if FREEINK_DEVICE_EEGO_A4
+  bool eegoDisplayCalibrationPending = false;
+#endif
+  HeapObject<I18n::Catalog> languageCatalog;
+  I18n::Option pendingLanguage;
+  bool languageDownloadsOpen = false;
+  bool languageRestartRequired = false;
+  bool pendingLanguageDownloads = false;
+  bool openLanguageDownloadsPending = false;
+  bool pendingLanguageDownloadConnect = false;
+  bool pendingLanguageDownloadAction = false;
+  uint8_t languageDownloadRow = 0;  // Index into LANGUAGE_CODES of the tapped download row.
+  mutable char languageDownloadLabel[256] = {};
+  char languageRuntimeNote[96] = {};
+#if CROSSINK_SCALABLE_FONTS
+  std::vector<FilenameFontSystem::Family> filenameFontNames;
+  char pendingFilenameFont[64] = {};
+  bool filenameFontSelectionPending = false;
+#endif
+  StrId languageError = StrId::_COUNT;
+  MenuNavigationNote menuNavigationNote;
 
   static constexpr int categoryCount = 4;
   static const StrId categoryNames[categoryCount];
@@ -275,7 +341,6 @@ class SettingsActivity final : public Activity {
   static void onTabEvent(const freeink::ui::ActionEvent& event, void* user);
   static std::string settingValueText(const SettingInfo& setting);
   void buildSettingsScreen(UiApp::ScreenType& screen);
-  void selectCategory(int categoryIndex);
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
 
   void enterCategory(int categoryIndex);
@@ -286,17 +351,47 @@ class SettingsActivity final : public Activity {
   bool currentSettingUsesOptionMenu(const SettingInfo& setting) const;
   void openEnumOptionPicker(const SettingInfo& setting);
   void openScreenMarginPicker(const SettingInfo& setting);
+  void openWordSpacingPicker();
+  void openCharacterSpacingPicker();
   void openLanguagePicker();
+  void openLanguageDownloads();
+  void selectLanguageDownload();
+  void startLanguageDownload();
+  int languageSourceIndex(const char* code) const;
+  void openFilenameFontPicker();
+  void applyLanguage(const I18n::Option& selected);
   void openIdleTimeThresholdPicker();
   void toggleCurrentSetting();
   void openSleepTimeoutPicker();
   void openLineHeightPicker();
+  void openFrontlightScheduleTimePicker(uint16_t CrossPointSettings::* valuePtr, StrId titleId);
   void openStringEditor(const SettingInfo& setting);
   void rebuildSettingsLists();
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
+  void closeRootSettings();
+  void finishToParent();
+  bool isFileBrowserView() const { return view == View::FileBrowser; }
 
  public:
-  explicit SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool dismissOnUpSwipe = false);
+  explicit SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool dismissOnUpSwipe = false,
+                            bool returnToParentOnClose = false, View view = View::Root);
+  bool allowGlobalHomeSwipeGesture() const override { return !dismissOnUpSwipe && !optionPopup.isActive(); }
+  bool handleHomeGesture() override;
+  // Opens System > Device with the Download Languages popup once the activity enters.
+  void openLanguageDownloadsOnEnter() { openLanguageDownloadsPending = true; }
+  void enableTouchscreenRecovery() { touchscreenRecovery = true; }
+#ifdef SIMULATOR
+  void simulatorOpenFrontButtons();
+  int simulatorCategoryIndex() const { return selectedCategoryIndex; }
+  int simulatorSelectedIndex() const { return selectedSettingIndex; }
+  bool simulatorOptionPopupActive() const { return optionPopup.isActive(); }
+#if CROSSINK_SCALABLE_FONTS
+  const std::vector<FilenameFontSystem::Family>& simulatorFilenameFontNames() const { return filenameFontNames; }
+#endif
+  freeink::ui::Rect simulatorSafeRect() const { return app.device().safeRect(); }
+  SettingAction simulatorActiveSubmenu() const { return activeSubmenu; }
+  bool simulatorLanguageDownloadsOpen() const { return languageDownloadsOpen && optionPopup.isActive(); }
+#endif
   void onEnter() override;
   void onExit() override;
   void loop() override;

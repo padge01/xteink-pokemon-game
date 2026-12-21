@@ -6,10 +6,14 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <algorithm>
+#include <cstdio>
+
 #include "../activities/Activity.h"
 #include "../activities/reader/DictionarySuggestionsActivity.h"
 #include "CrossPointSettings.h"
 #include "DictionaryLookupWorker.h"
+#include "DictionaryRegistry.h"
 #include "MappedInputManager.h"
 #include "Memory.h"
 #include "MemoryBudget.h"
@@ -21,11 +25,13 @@
 #include "util/Dictionary.h"
 
 DictionaryLookupController::DictionaryLookupController(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                                       Activity& owner, const std::string& cachePath)
+                                                       Activity& owner, const std::string& cachePath,
+                                                       const bool allowCreateClipping)
     : renderer(renderer),
       mappedInput(mappedInput),
       owner(owner),
-      cachePath(cachePath)
+      cachePath(cachePath),
+      allowCreateClipping_(allowCreateClipping)
 #if CROSSINK_APP_CAP_TOUCH
       ,
       altFormUiTarget(makeUiTarget(renderer)),
@@ -38,9 +44,14 @@ DictionaryLookupController::~DictionaryLookupController() { onExit(); }
 
 namespace {
 constexpr int kDictionarySwitchTouchHeight = 56;
+constexpr size_t kDictionaryNotFoundTitleCapacity = 96;
+
+void dictionaryNotFoundTitle(char (&title)[kDictionaryNotFoundTitleCapacity]) {
+  snprintf(title, sizeof(title), "%s: %s", tr(STR_DICTIONARY), tr(STR_NOT_FOUND));
+}
 
 Rect dictionarySwitchTouchRect(const GfxRenderer& renderer) {
-  const int buttonHintsHeight = UITheme::getInstance().getMetrics().buttonHintsHeight;
+  const int buttonHintsHeight = UITheme::getButtonHintsReserve(renderer);
   return Rect{0, renderer.getScreenHeight() - buttonHintsHeight - kDictionarySwitchTouchHeight,
               renderer.getScreenWidth(), kDictionarySwitchTouchHeight};
 }
@@ -54,7 +65,10 @@ void logDictionaryLookupTaskEnd() {
 
 }  // namespace
 
-void DictionaryLookupController::startLookup(const std::string& word, bool recordHistory) {
+void DictionaryLookupController::startLookup(const std::string& word, bool recordHistory, bool allowFallback) {
+  allowFallback_ = allowFallback;
+  searchingAltForms_ = false;
+  hasAltForms_ = false;
   MemoryBudget::logHeapShape("dict.lookup_start");
   lookupWord = word;
   foundWord.clear();
@@ -74,8 +88,7 @@ void DictionaryLookupController::startLookup(const std::string& word, bool recor
     // (e.g. from navigation) may still be mid-refresh, and concurrent framebuffer / SPI
     // access from two tasks crashes the e-ink driver.
     RenderLock lock;
-    GUI.drawPopup(renderer, tr(STR_DICT_LOOKING_UP));
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    GUI.drawPopup(renderer, tr(STR_DICT_LOOKING_UP));  // refreshes the panel itself
   } else if (!lookupToastEnabled_) {
     owner.requestUpdate();
   }
@@ -91,6 +104,15 @@ void DictionaryLookupController::startLookupAsSuggestion(const std::string& word
 
 void DictionaryLookupController::setNotFound() {
   state = LookupState::NotFound;
+#if CROSSINK_APP_CAP_TOUCH
+  if (mappedInput.hasTouch()) {
+    altFormUiReady = false;
+    applySharedUiTheme(altFormUiApp, altFormUiTarget);
+    if (allowCreateClipping_) {
+      altFormUiApp.setScreen(&DictionaryLookupController::altFormPromptScreen, this);
+    }
+  }
+#endif
   owner.requestUpdate();
 }
 
@@ -99,38 +121,51 @@ void DictionaryLookupController::onExit() {
   DictionaryLookupWorker::instance().waitForOwner(*this);
 }
 
+void DictionaryLookupController::requestBack() {
+  if (state == LookupState::LookingUp) {
+    lookupCancelRequested = true;
+  } else if (state != LookupState::Idle) {
+    state = LookupState::Idle;
+    nextIsSuggestion = false;
+  }
+  owner.requestUpdate();
+}
+
 DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput() {
   if (state == LookupState::LookingUp) {
     if (lookupDone) {
       state = LookupState::Idle;
-      if (lookupCancelled) {
+      if (lookupCancelRequested || lookupCancelled) {
         nextIsSuggestion = false;
         return LookupEvent::Cancelled;
       }
 
       if (foundLocation.found) {
         foundWord = std::move(foundLocation.headword);
-        foundStatus =
-            nextIsSuggestion ? FoundStatus::Suggestion : (lookupMatchedStem ? FoundStatus::Stem : FoundStatus::Direct);
+        if (nextIsSuggestion)
+          foundStatus = FoundStatus::Suggestion;
+        else if (searchingAltForms_)
+          foundStatus = FoundStatus::AltForm;
+        else
+          foundStatus = lookupMatchedStem ? FoundStatus::Stem : FoundStatus::Direct;
         nextIsSuggestion = false;
         return LookupEvent::FoundDefinition;
       }
 
-      if (lookupReadError) {
-        showReadError();
-        return LookupEvent::None;
-      }
-
       // Try alt forms
-      if (Dictionary::hasAltForms(cachePath.c_str())) {
-        altFormWord = lookupWord;
+      if (!searchingAltForms_ && hasAltForms_) {
         state = LookupState::AltFormPrompt;
 #if CROSSINK_APP_CAP_TOUCH
         altFormUiReady = false;
-        altFormUiApp.setTheme(uiThemeTokens(altFormUiTarget));
+        applySharedUiTheme(altFormUiApp, altFormUiTarget);
         altFormUiApp.setScreen(&DictionaryLookupController::altFormPromptScreen, this);
 #endif
         owner.requestUpdate();
+        return LookupEvent::None;
+      }
+
+      if (lookupReadError) {
+        showReadError();
         return LookupEvent::None;
       }
 
@@ -161,19 +196,13 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
         || touchAction == ACTION_ALT_FORM_YES
 #endif
     ) {
-      state = LookupState::Idle;
-      std::string canonical = Dictionary::resolveAltForm(altFormWord, cachePath.c_str());
-      if (!canonical.empty()) {
-        auto loc = Dictionary::locate(canonical, {}, cachePath.c_str());
-        if (loc.found) {
-          foundWord = std::move(loc.headword);
-          foundLocation = std::move(loc);
-          foundStatus = nextIsSuggestion ? FoundStatus::Suggestion : FoundStatus::AltForm;
-          nextIsSuggestion = false;
-          return LookupEvent::FoundDefinition;
-        }
-      }
-      handleLookupFailed();
+      searchingAltForms_ = true;
+      lookupDone = false;
+      state = LookupState::LookingUp;
+      if (!DictionaryLookupWorker::instance().start(*this))
+        showMemoryErrorAndReset();
+      else
+        owner.requestUpdate();
       return LookupEvent::None;
     }
     if (mappedInput.wasReleased(MappedInputManager::Button::Back)
@@ -181,22 +210,50 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
         || headerTapped || touchAction == ACTION_ALT_FORM_NO
 #endif
     ) {
+      state = LookupState::Idle;
       nextIsSuggestion = false;
-      return DictionaryLookupPolicy::declineAltForm(state);
+      // Declining the optional alternate-form lookup completes this lookup.
+      // The word-selection activity treats this the same as dismissing a
+      // not-found result, so it returns to the reader instead of restoring
+      // the selected word underneath the prompt.
+      return LookupEvent::NotFoundDismissedBack;
     }
+#if CROSSINK_APP_CAP_TOUCH
+    if (allowCreateClipping_ && touchAction == ACTION_CREATE_CLIPPING) {
+      state = LookupState::Idle;
+      return LookupEvent::CreateClipping;
+    }
+#endif
     return LookupEvent::None;
   }
 
   if (state == LookupState::NotFound || state == LookupState::ReadError) {
 #if CROSSINK_APP_CAP_TOUCH
-    int touchX = 0;
-    int touchY = 0;
-    const Rect switchRect = dictionarySwitchTouchRect(renderer);
-    if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(touchX, touchY) && touchX >= switchRect.x &&
-        touchX < switchRect.x + switchRect.width && touchY >= switchRect.y &&
-        touchY < switchRect.y + switchRect.height) {
+    freeink::ui::ActionId touchAction = freeink::ui::NO_ACTION;
+    const bool headerTapped = state == LookupState::NotFound && TouchHeaderBackButton::wasTapped(mappedInput, renderer);
+    if (state == LookupState::NotFound && altFormUiReady && mappedInput.hasTouch()) {
+      const auto event = altFormUiApp.route(touchSnapshotFrom(mappedInput));
+      if (altFormUiApp.invalidated()) owner.requestUpdate();
+      touchAction = event.action;
+    }
+    if (state == LookupState::NotFound && allowCreateClipping_ && touchAction == ACTION_CREATE_CLIPPING) {
+      state = LookupState::Idle;
+      return LookupEvent::CreateClipping;
+    }
+    if (state == LookupState::NotFound && touchAction == ACTION_SWITCH_DICTIONARY) {
       state = LookupState::Idle;
       return LookupEvent::SwitchDictionary;
+    }
+    if (state == LookupState::ReadError) {
+      int touchX = 0;
+      int touchY = 0;
+      const Rect switchRect = dictionarySwitchTouchRect(renderer);
+      if (mappedInput.hasTouch() && mappedInput.wasScreenTapped(touchX, touchY) && touchX >= switchRect.x &&
+          touchX < switchRect.x + switchRect.width && touchY >= switchRect.y &&
+          touchY < switchRect.y + switchRect.height) {
+        state = LookupState::Idle;
+        return LookupEvent::SwitchDictionary;
+      }
     }
 #endif
     if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
@@ -207,7 +264,11 @@ DictionaryLookupController::LookupEvent DictionaryLookupController::handleInput(
       state = LookupState::Idle;
       return LookupEvent::NotFoundDismissedDone;
     }
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back)
+#if CROSSINK_APP_CAP_TOUCH
+        || headerTapped
+#endif
+    ) {
       state = LookupState::Idle;
       return LookupEvent::NotFoundDismissedBack;
     }
@@ -223,15 +284,48 @@ void DictionaryLookupController::altFormPromptScreen(AltFormUiApp::ScreenType& s
 }
 
 void DictionaryLookupController::buildAltFormPromptScreen(AltFormUiApp::ScreenType& screen) {
-  const freeink::ui::FooterAction actions[] = {
-      {tr(STR_NO), ACTION_ALT_FORM_NO},
-      {tr(STR_YES), ACTION_ALT_FORM_YES},
+  if (!mappedInput.hasTouch()) return;
+
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto& theme = screen.theme();
+  const bool isAltForm = state == LookupState::AltFormPrompt;
+  const uint8_t actionCount = isAltForm ? (allowCreateClipping_ ? 3 : 2) : (allowCreateClipping_ ? 2 : 0);
+  const int16_t actionHeight = std::max<int16_t>(theme.rowHeight, kDictionarySwitchTouchHeight);
+  const int16_t actionGap = theme.spaceMd;
+  const int16_t actionBandHeight =
+      actionCount == 0
+          ? 0
+          : static_cast<int16_t>(actionHeight * actionCount + actionGap * static_cast<int16_t>(actionCount - 1));
+  // Keep the final action clear of the e-ink panel's bottom edge. The visible
+  // button-hint strip is not enough margin on every touch device.
+  screen.setContentMargin(
+      freeink::ui::Insets{0, 0, static_cast<int16_t>(UITheme::getButtonHintsReserve(renderer) + theme.spaceLg), 0});
+  const freeink::ui::Rect band = screen.takeBottom(actionBandHeight, theme.spaceLg);
+  const int16_t inset = static_cast<int16_t>(metrics.contentSidePadding);
+  const freeink::ui::Rect area{static_cast<int16_t>(band.x + inset), band.y,
+                               std::max<int16_t>(1, static_cast<int16_t>(band.width - inset * 2)), band.height};
+
+  freeink::ui::ButtonProps button;
+  button.inputMask = freeink::ui::InputTouch;
+  button.styles = freeink::ui::outlinedButtonStyles();
+  button.text = theme.bodyText;
+  button.text.align = freeink::ui::TextAlign::Center;
+  button.minTouchSize = actionHeight;
+  auto addButton = [&](const char* label, const freeink::ui::ActionId action, const bool bold, const int index) {
+    button.label = label;
+    button.action = action;
+    button.text.bold = bold;
+    screen.button(button, freeink::ui::Rect{area.x, static_cast<int16_t>(area.y + index * (actionHeight + actionGap)),
+                                            area.width, actionHeight});
   };
-  freeink::ui::FooterProps footer;
-  footer.actions = actions;
-  footer.count = 2;
-  footer.buttonBorderEdges = freeink::ui::EdgesAll;
-  screen.footer(footer);
+  if (isAltForm) {
+    addButton(tr(STR_YES), ACTION_ALT_FORM_YES, false, 0);
+    addButton(tr(STR_NO), ACTION_ALT_FORM_NO, false, 1);
+    if (allowCreateClipping_) addButton(tr(STR_SAVE_CLIPPING), ACTION_CREATE_CLIPPING, true, 2);
+  } else if (allowCreateClipping_) {
+    addButton(tr(STR_SWITCH_DICTIONARY), ACTION_SWITCH_DICTIONARY, false, 0);
+    addButton(tr(STR_SAVE_CLIPPING), ACTION_CREATE_CLIPPING, false, 1);
+  }
 }
 #endif
 
@@ -245,11 +339,10 @@ bool DictionaryLookupController::render() {
     return false;
   }
 
-  DictionaryLookupPolicy::prepareFullScreenOverlay(renderer, state);
-
   if (state == LookupState::AltFormPrompt) {
+    renderer.clearScreen();
     const int pageWidth = renderer.getScreenWidth();
-    const Rect header{0, metrics.topPadding, pageWidth, TouchHeaderBackButton::height(metrics, mappedInput)};
+    const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
 #if CROSSINK_APP_CAP_TOUCH
     if (mappedInput.hasTouchHardware()) {
       TouchHeaderBackButton::draw(renderer, altFormUiTarget, header, tr(STR_DICT_SEARCH_ALT_FORMS), true);
@@ -258,27 +351,104 @@ bool DictionaryLookupController::render() {
     {
       GUI.drawHeader(renderer, header, tr(STR_DICT_SEARCH_ALT_FORMS));
     }
-    const int y = metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + metrics.verticalSpacing +
-                  renderer.getLineHeight(UI_10_FONT_ID);
-    renderer.drawCenteredText(UI_10_FONT_ID, y, altFormWord.c_str());
+    const int promptTop = TouchHeaderBackButton::contentTop(renderer, mappedInput) + metrics.verticalSpacing;
+#if CROSSINK_APP_CAP_TOUCH
+    if (mappedInput.hasTouch()) {
+      const int actionRows = allowCreateClipping_ ? 3 : 2;
+      const auto& theme = altFormUiApp.theme();
+      const int actionHeight = std::max<int>(theme.rowHeight, kDictionarySwitchTouchHeight);
+      const int actionBandHeight = actionHeight * actionRows + theme.spaceMd * (actionRows - 1);
+      const int bottom = renderer.getScreenHeight() - UITheme::getButtonHintsReserve(renderer) - theme.spaceLg -
+                         actionBandHeight - theme.spaceLg;
+      freeink::ui::TextStyle phraseStyle = altFormUiApp.theme().bodyText;
+      phraseStyle.align = freeink::ui::TextAlign::Center;
+      phraseStyle.maxLines =
+          static_cast<uint8_t>(std::max(1, (bottom - promptTop) / renderer.getLineHeight(UI_10_FONT_ID)));
+      altFormUiTarget.text(
+          freeink::ui::Rect{static_cast<int16_t>(metrics.contentSidePadding), static_cast<int16_t>(promptTop),
+                            static_cast<int16_t>(std::max(1, pageWidth - metrics.contentSidePadding * 2)),
+                            static_cast<int16_t>(std::max(1, bottom - promptTop))},
+          lookupWord.c_str(), phraseStyle);
+    } else
+#endif
+    {
+      // Keep the original alternate-form baseline on button-only devices while
+      // giving multi-word phrases the same wrapped full-screen treatment.
+      const int y = promptTop + renderer.getLineHeight(UI_10_FONT_ID);
+      const int bottom =
+          renderer.getScreenHeight() - UITheme::getButtonHintsReserve(renderer) - metrics.verticalSpacing;
+      const Rect textArea{metrics.contentSidePadding, y, std::max(1, pageWidth - metrics.contentSidePadding * 2),
+                          std::max(1, bottom - y)};
+      const int maxLines = std::max(1, textArea.height / renderer.getLineHeight(UI_10_FONT_ID));
+      UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, y, lookupWord.c_str(), maxLines);
+    }
 #if CROSSINK_APP_CAP_TOUCH
     if (mappedInput.hasTouch()) {
       altFormUiReady = false;
-      altFormUiApp.render();
+      renderUiApp(altFormUiApp, altFormUiTarget);
       altFormUiReady = true;
     } else
 #endif
     {
-      const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_CONFIRM), "", "");
+      const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_CONFIRM), "", "");
       GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     }
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return true;
   }
 
-  if (state == LookupState::NotFound || state == LookupState::ReadError) {
-    const char* message = state == LookupState::ReadError ? tr(STR_DICT_READ_FAILED) : tr(STR_DICT_NOT_FOUND);
-    GUI.drawPopup(renderer, message);
+  if (state == LookupState::NotFound) {
+    renderer.clearScreen();
+    const int pageWidth = renderer.getScreenWidth();
+    const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
+    char title[kDictionaryNotFoundTitleCapacity];
+    dictionaryNotFoundTitle(title);
+#if CROSSINK_APP_CAP_TOUCH
+    if (mappedInput.hasTouchHardware()) {
+      TouchHeaderBackButton::draw(renderer, altFormUiTarget, header, title, true);
+      const int y = TouchHeaderBackButton::contentTop(renderer, mappedInput) + metrics.verticalSpacing;
+      const auto& theme = altFormUiApp.theme();
+      const int actionHeight = std::max<int>(theme.rowHeight, kDictionarySwitchTouchHeight);
+      const int actionBandHeight = allowCreateClipping_ ? actionHeight * 2 + theme.spaceMd : 0;
+      const int bottom = renderer.getScreenHeight() - UITheme::getButtonHintsReserve(renderer) - theme.spaceLg -
+                         actionBandHeight - (allowCreateClipping_ ? theme.spaceLg : 0);
+      freeink::ui::TextStyle phraseStyle = altFormUiApp.theme().bodyText;
+      phraseStyle.align = freeink::ui::TextAlign::Center;
+      phraseStyle.maxLines = static_cast<uint8_t>(std::max(1, (bottom - y) / renderer.getLineHeight(UI_10_FONT_ID)));
+      altFormUiTarget.text(
+          freeink::ui::Rect{static_cast<int16_t>(metrics.contentSidePadding), static_cast<int16_t>(y),
+                            static_cast<int16_t>(std::max(1, pageWidth - metrics.contentSidePadding * 2)),
+                            static_cast<int16_t>(std::max(1, bottom - y))},
+          lookupWord.c_str(), phraseStyle);
+      if (allowCreateClipping_) {
+        altFormUiReady = false;
+        renderUiApp(altFormUiApp, altFormUiTarget);
+        altFormUiReady = true;
+      }
+      const auto labels =
+          mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DONE), tr(STR_DICT_SWITCH), "");
+      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      return true;
+    }
+#endif
+    GUI.drawHeader(renderer, header, title);
+    const int y = TouchHeaderBackButton::contentTop(renderer, mappedInput) + metrics.verticalSpacing +
+                  renderer.getLineHeight(UI_10_FONT_ID);
+    const int bottom = renderer.getScreenHeight() - UITheme::getButtonHintsReserve(renderer) - metrics.verticalSpacing;
+    const Rect textArea{metrics.contentSidePadding, y, std::max(1, pageWidth - metrics.contentSidePadding * 2),
+                        std::max(1, bottom - y)};
+    const int maxLines = std::max(1, textArea.height / renderer.getLineHeight(UI_10_FONT_ID));
+    UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, y, lookupWord.c_str(), maxLines);
+    const auto labels =
+        mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DONE), tr(STR_DICT_SWITCH), "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+    return true;
+  }
+
+  if (state == LookupState::ReadError) {
+    GUI.drawPopup(renderer, tr(STR_DICT_READ_FAILED));
 #if CROSSINK_APP_CAP_TOUCH
     if (mappedInput.hasTouch()) {
       const Rect switchRect = dictionarySwitchTouchRect(renderer);
@@ -290,7 +460,8 @@ bool DictionaryLookupController::render() {
       renderer.drawText(UI_10_FONT_ID, labelX, labelY, label, true, EpdFontFamily::BOLD);
     }
 #endif
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_DONE), tr(STR_DICT_SWITCH), "");
+    const auto labels =
+        mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_DONE), tr(STR_DICT_SWITCH), "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return true;
@@ -301,7 +472,7 @@ bool DictionaryLookupController::render() {
 
 const char* DictionaryLookupController::getFailureMessage() const {
   if (state == LookupState::ReadError) return tr(STR_DICT_READ_FAILED);
-  if (state == LookupState::NotFound) return tr(STR_DICT_NOT_FOUND);
+  if (state == LookupState::NotFound) return tr(STR_NOT_FOUND);
   return "";
 }
 
@@ -317,7 +488,7 @@ bool DictionaryLookupController::handleMultiSelect(WordSelectNavigator& navigato
   if (msAction == WordSelectNavigator::MultiSelectAction::None) return false;
   switch (msAction) {
     case WordSelectNavigator::MultiSelectAction::PhraseReady:
-      lookupOrPopup(msPhrase);
+      lookupOrPopup(msPhrase, navigator.getLookupSelectionWordCount());
       return true;
     case WordSelectNavigator::MultiSelectAction::ExitedMultiSelect:
     case WordSelectNavigator::MultiSelectAction::EnteredMultiSelect:
@@ -332,11 +503,12 @@ bool DictionaryLookupController::handleConfirmLookup(const WordSelectNavigator& 
   if (!mappedInput.wasReleased(MappedInputManager::Button::Confirm)) return false;
   const auto* sel = navigator.getSelected();
   if (!sel) return true;  // consumed input even if nothing selected
-  lookupOrPopup(navigator.getLookup(*sel));
+  lookupOrPopup(navigator.getLookup(*sel), navigator.getLookupSelectionWordCount());
   return true;
 }
 
-void DictionaryLookupController::lookupOrPopup(const std::string& rawWord) {
+void DictionaryLookupController::lookupOrPopup(const std::string& rawWord, const size_t highlightedWordCount) {
+  shouldOfferAltForms_ = highlightedWordCount <= 3;
   std::string cleaned = Dictionary::cleanWord(rawWord);
   if (cleaned.empty()) {
     showNoWordPopup();
@@ -349,7 +521,6 @@ void DictionaryLookupController::showMemoryErrorAndReset() {
   {
     RenderLock lock;
     GUI.drawPopup(renderer, tr(STR_MEMORY_ERROR));
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
   vTaskDelay(1000 / portTICK_PERIOD_MS);
   state = LookupState::Idle;
@@ -361,7 +532,6 @@ void DictionaryLookupController::showNoWordPopup() {
     // Serialize with render task — see comment in startLookup() for the race this prevents.
     RenderLock lock;
     GUI.drawPopup(renderer, tr(STR_DICT_NO_WORD));
-    renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   }
   vTaskDelay(1000 / portTICK_PERIOD_MS);
   owner.requestUpdate();
@@ -417,18 +587,32 @@ void DictionaryLookupController::runLookup() {
   cbs.onProgress = &DictionaryLookupController::progressCallback;
   cbs.shouldCancel = &DictionaryLookupController::cancelCallback;
   const std::string dictionaryPath = Dictionary::readDictPath(cachePath.c_str());
-  if (!dictionaryPath.empty() && dictionaryPath != preparedQuickIndexPath &&
-      Dictionary::prepareQuickIndex(cbs, cachePath.c_str())) {
-    preparedQuickIndexPath = dictionaryPath;
+  const auto search = [&](const std::string& path) {
+    if (searchingAltForms_) {
+      foundLocation = Dictionary::resolveAltFormIn(path, lookupWord, cbs);
+    } else {
+      if (path != preparedQuickIndexPath && Dictionary::prepareQuickIndexIn(path, cbs)) preparedQuickIndexPath = path;
+      if (lookupCancelRequested) return;
+      foundLocation = Dictionary::locateWithStemVariantsIn(path, lookupWord, &lookupMatchedStem, cbs);
+      if (!foundLocation.found && !foundLocation.readError && shouldOfferAltForms_ && !hasAltForms_)
+        hasAltForms_ = Dictionary::hasAltFormsAt(path);
+    }
+  };
+  search(dictionaryPath);
+  if (allowFallback_ && !dictionaryPath.empty() && !foundLocation.found && !foundLocation.readError &&
+      !lookupCancelRequested) {
+    DictionaryRegistry installed;
+    if (!installed.scan(cbs)) lookupReadError = true;
+    for (const auto& entry : installed.getEntries()) {
+      if (lookupCancelRequested) break;
+      if (entry.basePath == dictionaryPath) continue;
+      search(entry.basePath);
+      if (foundLocation.found) break;
+      // A damaged secondary dictionary must not hide a match in a later one.
+      if (foundLocation.readError) lookupReadError = true;
+    }
   }
-  if (lookupCancelRequested) {
-    lookupCancelled = true;
-    lookupDone = true;
-    logDictionaryLookupTaskEnd();
-    return;
-  }
-  foundLocation = Dictionary::locateWithStemVariants(lookupWord, &lookupMatchedStem, cbs, cachePath.c_str());
-  lookupReadError = foundLocation.readError;
+  lookupReadError = lookupReadError || foundLocation.readError;
   lookupCancelled = lookupCancelRequested.load();
   lookupDone = true;
   logDictionaryLookupTaskEnd();

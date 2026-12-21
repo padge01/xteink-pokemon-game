@@ -5,49 +5,52 @@
 
 #include <algorithm>
 
+#include "components/ProgressSyncComparison.h"
+#include "components/TouchActionButtons.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/InputReleaseGuard.h"
 
 namespace {
 
-constexpr int TOUCH_ACTION_HEIGHT = 48;
-constexpr int TOUCH_ACTION_GAP = 10;
-
-struct TouchActionLayout {
-  Rect buttons[2];
-  int rowStep;
-  int rowHeight;
-};
-
-TouchActionLayout touchActionLayout(const Rect& screen, const ThemeMetrics& metrics) {
-  const int buttonX = screen.x + metrics.contentSidePadding;
-  const int buttonWidth = std::max(1, screen.width - metrics.contentSidePadding * 2);
-  const int firstButtonY =
-      screen.y + screen.height - metrics.verticalSpacing - TOUCH_ACTION_HEIGHT * 2 - TOUCH_ACTION_GAP;
-  return {
-      {Rect{buttonX, firstButtonY, buttonWidth, TOUCH_ACTION_HEIGHT},
-       Rect{buttonX, firstButtonY + TOUCH_ACTION_HEIGHT + TOUCH_ACTION_GAP, buttonWidth, TOUCH_ACTION_HEIGHT}},
-      TOUCH_ACTION_HEIGHT + TOUCH_ACTION_GAP,
-      TOUCH_ACTION_HEIGHT,
-  };
+TouchActionButtons::Layout touchActionLayout(const Rect& screen, const ThemeMetrics& metrics,
+                                             const uint8_t buttonCount = 2) {
+  const int totalHeight = TouchActionButtons::kDefaultHeight * buttonCount +
+                          TouchActionButtons::kDefaultGap * (buttonCount > 0 ? buttonCount - 1 : 0);
+  const Rect container{screen.x + metrics.contentSidePadding,
+                       screen.y + screen.height - metrics.verticalSpacing - totalHeight,
+                       std::max(1, screen.width - metrics.contentSidePadding * 2), totalHeight};
+  return TouchActionButtons::vertical(container, buttonCount);
 }
 
 void drawTouchActionButtons(GfxRenderer& renderer, const Rect& screen, const ThemeMetrics& metrics,
-                            const char* confirmLabel) {
-  const auto actions = touchActionLayout(screen, metrics);
-  const char* labels[] = {tr(STR_CANCEL), confirmLabel};
-  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
-  for (int action = 0; action < 2; ++action) {
-    const Rect& button = actions.buttons[action];
-    renderer.drawRect(button.x, button.y, button.width, button.height, true);
-    const int textX = button.x + (button.width - renderer.getTextWidth(UI_10_FONT_ID, labels[action])) / 2;
-    const int textY = button.y + (button.height - lineHeight) / 2;
-    renderer.drawText(UI_10_FONT_ID, textX, textY, labels[action]);
-  }
+                            const char* confirmLabel, const bool backOnly = false) {
+  const auto actions = touchActionLayout(screen, metrics, backOnly ? 1 : 2);
+  const char* labels[] = {backOnly ? tr(STR_DONE) : confirmLabel, backOnly ? nullptr : tr(STR_CANCEL)};
+  TouchActionButtons::draw(renderer, actions, labels, 0, -1, UI_10_FONT_ID);
 }
 
 }  // namespace
+
+void NearbyBookPositionSyncActivity::captureInitialInput() {
+  ignoreInitialBackRelease_ = mappedInput.isPressed(MappedInputManager::Button::Back);
+  const bool powerHeld = mappedInput.isPhysicalPressed(MappedInputManager::Button::Power);
+  // A popup selected with Power suppresses its public Power state before this
+  // activity enters. Its matching release can also be the suppressed Confirm
+  // release, so retain both views of the held Power button.
+  ignoreInitialConfirmRelease_ = mappedInput.isPressed(MappedInputManager::Button::Confirm) || powerHeld;
+  ignoreInitialPowerRelease_ = powerHeld;
+}
+
+bool NearbyBookPositionSyncActivity::consumeInitialInputRelease() {
+  return InputReleaseGuard::consumeInitialRelease(mappedInput, MappedInputManager::Button::Back,
+                                                  ignoreInitialBackRelease_) ||
+         InputReleaseGuard::consumeInitialRelease(mappedInput, MappedInputManager::Button::Confirm,
+                                                  ignoreInitialConfirmRelease_) ||
+         InputReleaseGuard::consumeInitialRelease(mappedInput, MappedInputManager::Button::Power,
+                                                  ignoreInitialPowerRelease_);
+}
 
 #ifdef SIMULATOR
 
@@ -108,6 +111,7 @@ NearbyBookPositionSyncActivity::~NearbyBookPositionSyncActivity() = default;
 
 void NearbyBookPositionSyncActivity::onEnter() {
   Activity::onEnter();
+  captureInitialInput();
   if (!prepareLocalPosition()) return;
   setState(State::READY);
 }
@@ -115,33 +119,39 @@ void NearbyBookPositionSyncActivity::onEnter() {
 void NearbyBookPositionSyncActivity::onExit() { Activity::onExit(); }
 
 void NearbyBookPositionSyncActivity::loop() {
-  const auto& headerMetrics = UITheme::getInstance().getMetrics();
+  if (consumeInitialInputRelease()) return;
+
   const Rect headerScreen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const Rect header{headerScreen.x, headerScreen.y + headerMetrics.topPadding, headerScreen.width,
-                    TouchHeaderBackButton::height(headerMetrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, headerScreen);
   if (TouchHeaderBackButton::wasTapped(mappedInput, header)) {
     returnToReader(true);
     return;
   }
 
-  const bool canShare = state_ == State::READY || state_ == State::SYNCED || state_ == State::ERROR;
+  const bool senderSynced = state_ == State::SYNCED && sourceMode_;
+  const bool canShare = state_ == State::READY || (state_ == State::SYNCED && !sourceMode_) || state_ == State::ERROR;
   const bool canApplyReceivedPosition = state_ == State::SHOWING_RESULT && !sourceMode_;
-  if (mappedInput.hasTouch() && (canShare || canApplyReceivedPosition)) {
+  if (mappedInput.hasTouch() && (canShare || canApplyReceivedPosition || senderSynced)) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = touchActionLayout(screen, metrics);
+    const uint8_t actionCount = senderSynced ? 1 : 2;
+    const auto actions = canApplyReceivedPosition
+                             ? ProgressSyncComparison::actionLayout(renderer, screen, metrics, true, actionCount)
+                             : touchActionLayout(screen, metrics, actionCount);
     int touchedAction = -1;
-    const auto touch =
-        mappedInput.rowTouch(touchedAction, actions.buttons[0].y, actions.rowStep, 2, actions.buttons[0].x,
-                             actions.buttons[0].x + actions.buttons[0].width, actions.rowHeight);
+    const auto touch = mappedInput.rowTouch(
+        touchedAction, actions.buttons[0].y, TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
+        actionCount, actions.buttons[0].x, actions.buttons[0].x + actions.buttons[0].width, actions.buttons[0].height);
     if (touch == MappedInputManager::RowTouch::Down) return;
     if (touch == MappedInputManager::RowTouch::Tap) {
-      if (touchedAction == 0) {
+      if (senderSynced) {
         returnToReader(true);
-      } else if (canShare) {
+      } else if (touchedAction == 0 && canShare) {
         startSync();
-      } else {
+      } else if (touchedAction == 0) {
         applyPeerPosition();
+      } else if (touchedAction == 1) {
+        returnToReader(true);
       }
       return;
     }
@@ -171,8 +181,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
   Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
 
   renderer.clearScreen();
-  const Rect header{screen.x, screen.y + metrics.topPadding, screen.width,
-                    TouchHeaderBackButton::height(metrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, screen);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, header, tr(STR_NEARBY_POSITION_SYNC), true);
   } else {
@@ -190,7 +199,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
   std::string detailSecondary;
   switch (state_) {
     case State::STARTING:
-      primary = tr(STR_LOADING_POPUP);
+      primary = tr(STR_LOADING);
       break;
     case State::READY:
       primary = tr(STR_NEARBY_POSITION_READY);
@@ -219,12 +228,16 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
       break;
   }
 
-  if (state_ == State::READY || state_ == State::SYNCED || state_ == State::ERROR) {
+  if (state_ == State::READY || (state_ == State::SYNCED && !sourceMode_) || state_ == State::ERROR) {
     renderReady(primary, detail, detailSecondary);
     if (mappedInput.hasTouch()) {
-      drawTouchActionButtons(renderer, screen, metrics, tr(STR_NEARBY_POSITION_SHARE_BUTTON));
+      drawTouchActionButtons(renderer, screen, metrics, tr(STR_NEARBY_POSITION_SHARE_BUTTON),
+                             state_ == State::SYNCED && sourceMode_);
     } else {
-      const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_NEARBY_POSITION_SHARE_BUTTON), "", "");
+      const auto labels = state_ == State::SYNCED && sourceMode_
+                              ? mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "")
+                              : mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)),
+                                                      tr(STR_NEARBY_POSITION_SHARE_BUTTON), "", "");
       GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
     }
     renderer.displayBuffer(screenTransitionRefresh_.modeFor(static_cast<uint8_t>(state_)));
@@ -237,7 +250,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top + renderer.getLineHeight(UI_10_FONT_ID) + 8,
                               detail.c_str());
   }
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
   renderer.displayBuffer(screenTransitionRefresh_.modeFor(static_cast<uint8_t>(state_)));
 }
@@ -356,78 +369,23 @@ void NearbyBookPositionSyncActivity::renderReady(const std::string& primary, con
                                                  const std::string& detailSecondary) const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  int y = screen.y + metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + 70;
+  const Rect textArea{screen.x + metrics.contentSidePadding, screen.y, screen.width - metrics.contentSidePadding * 2,
+                      screen.height};
+  int y = TouchHeaderBackButton::contentTop(renderer, mappedInput, screen.y) + 70;
 
-  UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, primary.c_str(), true, EpdFontFamily::BOLD);
-  y += renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
+  y += UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, y, primary.c_str(), 2, true,
+                                        EpdFontFamily::BOLD) +
+       metrics.verticalSpacing;
   if (!detailPrimary.empty()) {
-    const auto detailLines =
-        renderer.wrappedText(SMALL_FONT_ID, detailPrimary.c_str(), screen.width - metrics.contentSidePadding * 2, 3);
-    for (const auto& line : detailLines) {
-      UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, line.c_str(), true);
-      y += renderer.getLineHeight(SMALL_FONT_ID);
-    }
-    y += metrics.verticalSpacing;
+    y += UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, detailPrimary.c_str(), 3) +
+         metrics.verticalSpacing;
   }
   if (!detailSecondary.empty()) {
-    UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, detailSecondary.c_str(), true);
-    y += renderer.getLineHeight(SMALL_FONT_ID) + metrics.verticalSpacing;
+    y += UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, detailSecondary.c_str(), 2) +
+         metrics.verticalSpacing;
   }
   if (state_ == State::READY) {
-    UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, tr(STR_NEARBY_POSITION_READY_HINT), true);
-  }
-}
-void NearbyBookPositionSyncActivity::renderComparison() const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  int top =
-      screen.y + metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + metrics.verticalSpacing;
-
-  renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NEARBY_POSITION_FOUND), true, EpdFontFamily::BOLD);
-
-  const int peerTocIndex = epub_ ? epub_->getTocIndexForSpineIndex(peerCrossPoint_.spineIndex) : -1;
-  const std::string peerChapter =
-      (epub_ && peerTocIndex >= 0)
-          ? epub_->getTocItem(peerTocIndex).title
-          : (std::string(tr(STR_SECTION_PREFIX)) + std::to_string(peerCrossPoint_.spineIndex + 1));
-  const std::string localChapter = !localChapterName_.empty()
-                                       ? localChapterName_
-                                       : (std::string(tr(STR_SECTION_PREFIX)) + std::to_string(currentSpineIndex_ + 1));
-
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 40, tr(STR_NEARBY_LABEL), true);
-  char peerChapterStr[128];
-  snprintf(peerChapterStr, sizeof(peerChapterStr), "  %s", peerChapter.c_str());
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 65, peerChapterStr);
-  char peerPageStr[64];
-  snprintf(peerPageStr, sizeof(peerPageStr), tr(STR_PAGE_OVERALL_FORMAT), peerCrossPoint_.pageNumber + 1,
-           qToPercentage(peerPosition_.percentageQ) * 100.0f);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 90, peerPageStr);
-  if (!peerName_.empty()) {
-    char deviceStr[64];
-    snprintf(deviceStr, sizeof(deviceStr), tr(STR_DEVICE_FROM_FORMAT), peerName_.c_str());
-    renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 115, deviceStr);
-  }
-
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 150, tr(STR_LOCAL_LABEL), true);
-  char localChapterStr[128];
-  snprintf(localChapterStr, sizeof(localChapterStr), "  %s", localChapter.c_str());
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 175, localChapterStr);
-  char localPageStr[64];
-  snprintf(localPageStr, sizeof(localPageStr), tr(STR_PAGE_TOTAL_OVERALL_FORMAT), currentPage_ + 1, totalPagesInSpine_,
-           qToPercentage(localPosition_.percentageQ) * 100.0f);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 200, localPageStr);
-
-  const int optionY = top + 230;
-  const int optionHeight = 30;
-  renderer.fillRect(screen.x, optionY - 2, screen.width - 1, optionHeight);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, optionY, tr(STR_APPLY_NEARBY_POSITION),
-                    false);
-
-  if (mappedInput.hasTouch() && !sourceMode_) {
-    drawTouchActionButtons(renderer, screen, metrics, tr(STR_CONFIRM));
-  } else {
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
+    UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, tr(STR_NEARBY_POSITION_READY_HINT), 2);
   }
 }
 
@@ -450,7 +408,9 @@ void NearbyBookPositionSyncActivity::renderComparison() const {
 #include <string>
 
 #include "CrossPointSettings.h"
+#include "Epub/EpubRenderMode.h"
 #include "Epub/Section.h"
+#include "EpubReaderActivity.h"
 #include "EpubReaderUtils.h"
 #include "KOReaderCredentialStore.h"
 #include "KOReaderDocumentId.h"
@@ -730,6 +690,10 @@ bool NearbyBookPositionSyncActivity::prepareLocalPosition() {
 
 void NearbyBookPositionSyncActivity::onEnter() {
   Activity::onEnter();
+  // Quick Actions chooses an item on Confirm press and suppresses that press's
+  // release. Keep the release with this activity so it cannot be mistaken for
+  // the later Apply action after a peer position arrives.
+  captureInitialInput();
   sdFontSystem.releaseLoadedFont(renderer);
   setState(State::STARTING);
 
@@ -756,36 +720,42 @@ void NearbyBookPositionSyncActivity::onExit() {
 }
 
 void NearbyBookPositionSyncActivity::loop() {
+  if (consumeInitialInputRelease()) return;
+
   processEvents();
 
-  const auto& headerMetrics = UITheme::getInstance().getMetrics();
   const Rect headerScreen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const Rect header{headerScreen.x, headerScreen.y + headerMetrics.topPadding, headerScreen.width,
-                    TouchHeaderBackButton::height(headerMetrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, headerScreen);
   if (TouchHeaderBackButton::wasTapped(mappedInput, header)) {
     returnToReader(true);
     return;
   }
 
-  const bool canShare = state_ == State::READY || state_ == State::SYNCED || state_ == State::ERROR;
+  const bool senderSynced = state_ == State::SYNCED && sourceMode_;
+  const bool canShare = state_ == State::READY || (state_ == State::SYNCED && !sourceMode_) || state_ == State::ERROR;
   const bool canApplyReceivedPosition = state_ == State::SHOWING_RESULT && !sourceMode_;
-  if (mappedInput.hasTouch() && (canShare || canApplyReceivedPosition)) {
+  if (mappedInput.hasTouch() && (canShare || canApplyReceivedPosition || senderSynced)) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-    const auto actions = touchActionLayout(screen, metrics);
+    const uint8_t actionCount = senderSynced ? 1 : 2;
+    const auto actions = canApplyReceivedPosition
+                             ? ProgressSyncComparison::actionLayout(renderer, screen, metrics, true, actionCount)
+                             : touchActionLayout(screen, metrics, actionCount);
     int touchedAction = -1;
-    const auto touch =
-        mappedInput.rowTouch(touchedAction, actions.buttons[0].y, actions.rowStep, 2, actions.buttons[0].x,
-                             actions.buttons[0].x + actions.buttons[0].width, actions.rowHeight);
+    const auto touch = mappedInput.rowTouch(
+        touchedAction, actions.buttons[0].y, TouchActionButtons::kDefaultHeight + TouchActionButtons::kDefaultGap,
+        actionCount, actions.buttons[0].x, actions.buttons[0].x + actions.buttons[0].width, actions.buttons[0].height);
     if (touch == MappedInputManager::RowTouch::Down) return;
     if (touch == MappedInputManager::RowTouch::Tap) {
-      if (touchedAction == 0) {
+      if (senderSynced) {
         returnToReader(true);
-      } else if (canShare) {
+      } else if (touchedAction == 0 && canShare) {
         startSync();
-      } else if (applyPeerPosition()) {
+      } else if (touchedAction == 0 && applyPeerPosition()) {
         sendAck(peerSourceMac_.data());
         returnToReader();
+      } else if (touchedAction == 1) {
+        returnToReader(true);
       }
       return;
     }
@@ -796,7 +766,7 @@ void NearbyBookPositionSyncActivity::loop() {
     return;
   }
 
-  if (state_ == State::READY || state_ == State::SYNCED || state_ == State::ERROR) {
+  if (state_ == State::READY || (state_ == State::SYNCED && !sourceMode_) || state_ == State::ERROR) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
       startSync();
       return;
@@ -875,7 +845,26 @@ void NearbyBookPositionSyncActivity::enqueueEspNowPacket(const uint8_t* sourceMa
 
   auto queueEvent = [&]() {
     if (xSemaphoreTake(eventMutex_, 0) != pdTRUE) return;
-    if (eventOverflow_ || eventCount_ >= MAX_SYNC_EVENTS) {
+    if (eventOverflow_) {
+      xSemaphoreGive(eventMutex_);
+      return;
+    }
+
+    // ESP-NOW retries are expected while the receiver maps a position. Keep
+    // only the newest copy of an idempotent packet from each peer so a slow
+    // X4 render or EPUB lookup cannot fill this fixed-size inbox.
+    for (uint8_t offset = 0; offset < eventCount_; ++offset) {
+      const uint8_t eventIndex = static_cast<uint8_t>((eventHead_ + offset) % MAX_SYNC_EVENTS);
+      SyncEvent& queuedEvent = events_[eventIndex];
+      if (queuedEvent.type == event.type && queuedEvent.sourceMac == event.sourceMac &&
+          queuedEvent.deviceMac == event.deviceMac) {
+        queuedEvent = event;
+        xSemaphoreGive(eventMutex_);
+        return;
+      }
+    }
+
+    if (eventCount_ >= MAX_SYNC_EVENTS) {
       eventOverflow_ = true;
       eventHead_ = 0;
       eventCount_ = 0;
@@ -1139,7 +1128,8 @@ bool NearbyBookPositionSyncActivity::mapPeerPosition() {
   }
 
   if (peerCrossPoint_.hasLiIndex || peerCrossPoint_.xpathAnchorId[0] != '\0' || peerCrossPoint_.hasParagraphIndex) {
-    Section tempSection(epub_, peerCrossPoint_.spineIndex, renderer);
+    const auto renderMode = static_cast<EpubRenderMode>(EpubReaderActivity::loadBookRenderMode(*epub_));
+    Section tempSection(epub_, peerCrossPoint_.spineIndex, renderer, sectionCacheSuffixForRenderMode(renderMode));
     bool refined = false;
     if (peerCrossPoint_.hasLiIndex) {
       const auto liPage = tempSection.getPageForListItemIndex(peerCrossPoint_.liIndex);
@@ -1238,8 +1228,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  const Rect header{screen.x, screen.y + metrics.topPadding, screen.width,
-                    TouchHeaderBackButton::height(metrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput, screen);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, header, tr(STR_NEARBY_POSITION_SYNC), true);
   } else {
@@ -1257,7 +1246,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
   std::string detailSecondary;
   switch (state_) {
     case State::STARTING:
-      primary = tr(STR_LOADING_POPUP);
+      primary = tr(STR_LOADING);
       break;
     case State::READY:
       primary = tr(STR_NEARBY_POSITION_READY);
@@ -1289,9 +1278,13 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
   if (state_ == State::READY || state_ == State::SYNCED || state_ == State::ERROR) {
     renderReady(primary, detail, detailSecondary);
     if (mappedInput.hasTouch()) {
-      drawTouchActionButtons(renderer, screen, metrics, tr(STR_NEARBY_POSITION_SHARE_BUTTON));
+      drawTouchActionButtons(renderer, screen, metrics, tr(STR_NEARBY_POSITION_SHARE_BUTTON),
+                             state_ == State::SYNCED && sourceMode_);
     } else {
-      const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_NEARBY_POSITION_SHARE_BUTTON), "", "");
+      const auto labels = state_ == State::SYNCED && sourceMode_
+                              ? mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "")
+                              : mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)),
+                                                      tr(STR_NEARBY_POSITION_SHARE_BUTTON), "", "");
       GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
     }
     renderer.displayBuffer(screenTransitionRefresh_.modeFor(static_cast<uint8_t>(state_)));
@@ -1304,7 +1297,7 @@ void NearbyBookPositionSyncActivity::render(RenderLock&&) {
     UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, top + renderer.getLineHeight(UI_10_FONT_ID) + 8,
                               detail.c_str());
   }
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
   renderer.displayBuffer(screenTransitionRefresh_.modeFor(static_cast<uint8_t>(state_)));
 }
@@ -1313,35 +1306,37 @@ void NearbyBookPositionSyncActivity::renderReady(const std::string& primary, con
                                                  const std::string& detailSecondary) const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  int y = screen.y + metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + 70;
+  const Rect textArea{screen.x + metrics.contentSidePadding, screen.y, screen.width - metrics.contentSidePadding * 2,
+                      screen.height};
+  int y = TouchHeaderBackButton::contentTop(renderer, mappedInput, screen.y) + 70;
 
-  UITheme::drawCenteredText(renderer, screen, UI_10_FONT_ID, y, primary.c_str(), true, EpdFontFamily::BOLD);
-  y += renderer.getLineHeight(UI_10_FONT_ID) + metrics.verticalSpacing;
+  y += UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, y, primary.c_str(), 2, true,
+                                        EpdFontFamily::BOLD) +
+       metrics.verticalSpacing;
   if (!detailPrimary.empty()) {
-    const auto detailLines =
-        renderer.wrappedText(SMALL_FONT_ID, detailPrimary.c_str(), screen.width - metrics.contentSidePadding * 2, 3);
-    for (const auto& line : detailLines) {
-      UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, line.c_str(), true);
-      y += renderer.getLineHeight(SMALL_FONT_ID);
-    }
-    y += metrics.verticalSpacing;
+    y += UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, detailPrimary.c_str(), 3) +
+         metrics.verticalSpacing;
   }
   if (!detailSecondary.empty()) {
-    UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, detailSecondary.c_str(), true);
-    y += renderer.getLineHeight(SMALL_FONT_ID) + metrics.verticalSpacing;
+    y += UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, detailSecondary.c_str(), 2) +
+         metrics.verticalSpacing;
   }
   if (state_ == State::READY) {
-    UITheme::drawCenteredText(renderer, screen, SMALL_FONT_ID, y, tr(STR_NEARBY_POSITION_READY_HINT), true);
+    UITheme::drawCenteredWrappedText(renderer, textArea, SMALL_FONT_ID, y, tr(STR_NEARBY_POSITION_READY_HINT), 2);
   }
 }
 
+#endif
+
 void NearbyBookPositionSyncActivity::renderComparison() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  int top =
-      screen.y + metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + metrics.verticalSpacing;
-
-  renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_NEARBY_POSITION_FOUND), true, EpdFontFamily::BOLD);
+  const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  const Rect textArea{screen.x + metrics.contentSidePadding, screen.y,
+                      std::max(1, screen.width - metrics.contentSidePadding * 2), screen.height};
+  int top = TouchHeaderBackButton::contentTop(renderer, mappedInput, screen.y) + metrics.verticalSpacing;
+  top += UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, top, tr(STR_NEARBY_POSITION_FOUND), 2,
+                                          true, EpdFontFamily::BOLD, 4) +
+         metrics.verticalSpacing;
 
   const int peerTocIndex = epub_ ? epub_->getTocIndexForSpineIndex(peerCrossPoint_.spineIndex) : -1;
   const std::string peerChapter =
@@ -1352,41 +1347,25 @@ void NearbyBookPositionSyncActivity::renderComparison() const {
                                        ? localChapterName_
                                        : (std::string(tr(STR_SECTION_PREFIX)) + std::to_string(currentSpineIndex_ + 1));
 
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 40, tr(STR_NEARBY_LABEL), true);
-  char peerChapterStr[128];
-  snprintf(peerChapterStr, sizeof(peerChapterStr), "  %s", peerChapter.c_str());
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 65, peerChapterStr);
-  char peerPageStr[64];
-  snprintf(peerPageStr, sizeof(peerPageStr), tr(STR_PAGE_OVERALL_FORMAT), peerCrossPoint_.pageNumber + 1,
-           qToPercentage(peerPosition_.percentageQ) * 100.0f);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 90, peerPageStr);
-  if (!peerName_.empty()) {
-    char deviceStr[64];
-    snprintf(deviceStr, sizeof(deviceStr), tr(STR_DEVICE_FROM_FORMAT), peerName_.c_str());
-    renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 115, deviceStr);
-  }
+  char peerPageStr[48];
+  snprintf(peerPageStr, sizeof(peerPageStr), tr(STR_SYNC_PAGE_FORMAT), peerCrossPoint_.pageNumber + 1);
+  char localPageStr[48];
+  snprintf(localPageStr, sizeof(localPageStr), tr(STR_SYNC_PAGE_TOTAL_FORMAT), currentPage_ + 1, totalPagesInSpine_);
+  const float peerPercentage = qToPercentage(peerPosition_.percentageQ);
+  const float localPercentage = qToPercentage(localPosition_.percentageQ);
+  const long peerTenths = ProgressSyncComparison::displayedTenths(peerPercentage);
+  const long localTenths = ProgressSyncComparison::displayedTenths(localPercentage);
+  const ProgressSyncComparison::Card peer{tr(STR_NEARBY_LABEL), peerName_.c_str(), peerPageStr,
+                                          peerChapter.c_str(),  peerPercentage,    peerTenths > localTenths};
+  const ProgressSyncComparison::Card local{
+      tr(STR_STATS_THIS_DEVICE_SCREEN), nullptr, localPageStr, localChapter.c_str(), localPercentage,
+      localTenths > peerTenths};
+  ProgressSyncComparison::drawCards(renderer, screen, metrics, top, peer, local);
 
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 150, tr(STR_LOCAL_LABEL), true);
-  char localChapterStr[128];
-  snprintf(localChapterStr, sizeof(localChapterStr), "  %s", localChapter.c_str());
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 175, localChapterStr);
-  char localPageStr[64];
-  snprintf(localPageStr, sizeof(localPageStr), tr(STR_PAGE_TOTAL_OVERALL_FORMAT), currentPage_ + 1, totalPagesInSpine_,
-           qToPercentage(localPosition_.percentageQ) * 100.0f);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, top + 200, localPageStr);
-
-  const int optionY = top + 230;
-  const int optionHeight = 30;
-  renderer.fillRect(screen.x, optionY - 2, screen.width - 1, optionHeight);
-  renderer.drawText(UI_10_FONT_ID, screen.x + metrics.contentSidePadding, optionY, tr(STR_APPLY_NEARBY_POSITION),
-                    false);
-
-  if (mappedInput.hasTouch() && !sourceMode_) {
-    drawTouchActionButtons(renderer, screen, metrics, tr(STR_CONFIRM));
-  } else {
-    const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4, true);
-  }
+  const bool hasTouch = mappedInput.hasTouchHardware();
+  const auto actions = ProgressSyncComparison::actionLayout(renderer, screen, metrics, hasTouch, hasTouch ? 2 : 1);
+  const char* labels[] = {tr(STR_APPLY_NEARBY_POSITION), tr(STR_CANCEL)};
+  TouchActionButtons::draw(renderer, actions, labels, 0, hasTouch ? -1 : 0, UI_10_FONT_ID);
+  const auto hints = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), "", "");
+  GUI.drawButtonHints(renderer, hints.btn1, hints.btn2, hints.btn3, hints.btn4, true);
 }
-
-#endif

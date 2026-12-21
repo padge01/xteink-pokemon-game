@@ -4,12 +4,12 @@
 
 #include "GfxRenderer.h"
 #include "components/themes/BaseTheme.h"
-#include "pokemon/PokemonService.h"
+#include "pokemon/PokemonHooks.h"
 
 namespace pokemon {
 
 bool pokemonHomeAccessorySupported(uint8_t theme);
-void drawPokemonHomeAccessory(const GfxRenderer& renderer, const PokemonDashboardSnapshot& snapshot, Rect bounds);
+void drawPokemonHomeAccessory(const GfxRenderer& renderer, const PokemonHooks::HomeSnapshot& snapshot, Rect bounds);
 
 }  // namespace pokemon
 

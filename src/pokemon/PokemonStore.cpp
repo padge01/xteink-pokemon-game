@@ -1,510 +1,392 @@
 #if defined(CROSSINK_ENABLE_POKEMON)
-
 #include "PokemonStore.h"
 
 #include <HalStorage.h>
 #include <Logging.h>
-#include <PokemonSpecies.h>
-
-#include <algorithm>
-#include <cstring>
+#include <Memory.h>
+#include <PokemonSaveBytes.h>
 
 namespace pokemon {
 namespace {
-
-constexpr const char* STORE_DIRECTORY = "/.crosspoint";
-constexpr const char* STORE_PATH_A = "/.crosspoint/pokemon-a.bin";
-constexpr const char* STORE_PATH_B = "/.crosspoint/pokemon-b.bin";
-constexpr const char* LEGACY_STORE_PATH_A = "/.crosspoint/pokemon-v2-a.bin";
-constexpr const char* LEGACY_STORE_PATH_B = "/.crosspoint/pokemon-v2-b.bin";
-
-enum class InspectionResult : uint8_t {
-  Missing,
-  Ready,
-  Corrupt,
-  Unsupported,
+constexpr auto SLEEP_CARD = "/.crosspoint/pokemon-sleep";
+constexpr auto SLOT_FILE = "/.crosspoint/pokemon-slot";
+constexpr auto RECAP_FILE = "/.crosspoint/pokemon-recap";
+constexpr const char* SLOT_FILES[SAVE_SLOT_COUNT][2] = {
+    {"/.crosspoint/pokemon-save-a.bin", "/.crosspoint/pokemon-save-b.bin"},
+    {"/.crosspoint/pokemon-save2-a.bin", "/.crosspoint/pokemon-save2-b.bin"},
+    {"/.crosspoint/pokemon-save3-a.bin", "/.crosspoint/pokemon-save3-b.bin"},
 };
+constexpr const char* LEGACY[] = {"/.crosspoint/pokemon-a.bin", "/.crosspoint/pokemon-b.bin"};
 
-bool readExact(FsFile& file, void* output, const size_t size) {
-  return file.read(output, size) == static_cast<int>(size);
+// One transient 16 KiB buffer shared by both slots and read-back, off the task stack.
+std::unique_ptr<uint8_t[]> scratch() {
+  auto bytes = makeUniqueNoThrow<uint8_t[]>(MAX_SAVE_BYTES);
+  if (!bytes) LOG_ERR("PKMN", "Cannot allocate %zu save bytes", MAX_SAVE_BYTES);
+  return bytes;
 }
 
-bool writeExact(FsFile& file, const void* input, const size_t size) { return file.write(input, size) == size; }
+enum class ReadStatus : uint8_t { Absent, Ok, Oversized, Error };
 
-uint32_t read32(const uint8_t* bytes) {
-  return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8U) |
-         (static_cast<uint32_t>(bytes[2]) << 16U) | (static_cast<uint32_t>(bytes[3]) << 24U);
-}
-
-void write32(uint8_t* bytes, const uint32_t value) {
-  bytes[0] = static_cast<uint8_t>(value);
-  bytes[1] = static_cast<uint8_t>(value >> 8U);
-  bytes[2] = static_cast<uint8_t>(value >> 16U);
-  bytes[3] = static_cast<uint8_t>(value >> 24U);
-}
-
-size_t recordsOffset(const SnapshotHeader& header) {
-  return POKEMON_SNAPSHOT_HEADER_BYTES + snapshotStateBytes(header.version);
-}
-
-InspectionResult inspectSnapshot(const char* path, SnapshotHeader& outputHeader) {
-  if (!Storage.exists(path)) return InspectionResult::Missing;
-  FsFile file = Storage.open(path, O_RDONLY);
-  if (!file) {
-    LOG_ERR("PokemonStore", "Failed to open %s", path);
-    return InspectionResult::Corrupt;
+// An I/O failure or oversized file must never authorize replacing an unread slot.
+ReadStatus readFile(const char* path, uint8_t* bytes, size_t& length) {
+  length = 0;
+  if (!Storage.ready()) {
+    LOG_ERR("PKMN", "SD unavailable");
+    return ReadStatus::Error;
   }
-
-  HeaderBytes headerBytes{};
-  if (!readExact(file, headerBytes.data(), headerBytes.size())) {
-    LOG_ERR("PokemonStore", "Short header in %s", path);
-    file.close();
-    return InspectionResult::Corrupt;
+  if (!Storage.exists(path)) return ReadStatus::Absent;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", path, file)) {
+    LOG_ERR("PKMN", "Cannot open %s", path);
+    return ReadStatus::Error;
   }
-  SnapshotHeader header{};
-  const HeaderDecodeResult headerResult = decodeSnapshotHeader(headerBytes, header);
-  if (headerResult != HeaderDecodeResult::Ready) {
-    file.close();
-    return headerResult == HeaderDecodeResult::Unsupported ? InspectionResult::Unsupported : InspectionResult::Corrupt;
-  }
-  if (file.fileSize64() != snapshotFileBytes(header)) {
-    LOG_ERR("PokemonStore", "Invalid snapshot size in %s", path);
-    file.close();
-    return InspectionResult::Corrupt;
-  }
-
-  StateBytes stateBytes{};
-  const size_t stateSize = snapshotStateBytes(header.version);
-  if (stateSize == 0 || !readExact(file, stateBytes.data(), stateSize)) {
-    LOG_ERR("PokemonStore", "Short payload in %s", path);
-    file.close();
-    return InspectionResult::Corrupt;
-  }
-  PokemonState state{};
-  if (!decodeState(stateBytes.data(), stateSize, header.version, state) || state.sequence != header.sequence) {
-    LOG_ERR("PokemonStore", "Invalid state in %s", path);
-    file.close();
-    return InspectionResult::Corrupt;
-  }
-  uint32_t crc = updateSnapshotCrc32(POKEMON_SNAPSHOT_CRC32_INITIAL, headerBytes.data(), headerBytes.size());
-  crc = updateSnapshotCrc32(crc, stateBytes.data(), stateSize);
-  uint32_t previousRecordId = 0;
-  uint8_t foundPartySlots = 0;
-  uint8_t requiredPendingRecords = 0;
-  uint8_t foundPendingRecords = 0;
-  for (size_t eventIndex = 0; eventIndex < state.pendingEvents.size(); ++eventIndex) {
-    if (state.pendingEvents[eventIndex].kind == PendingEventKind::Evolution) {
-      requiredPendingRecords |= static_cast<uint8_t>(1U << eventIndex);
+  const auto size = file.fileSize64();
+  if (size > MAX_SAVE_BYTES) {
+    const bool ok = file.read(bytes, 6) == 6;
+    if (!file.close() || !ok) {
+      LOG_ERR("PKMN", "Cannot read oversized header %s", path);
+      return ReadStatus::Error;
     }
+    length = 6;
+    LOG_ERR("PKMN", "Oversized save %s (%llu bytes)", path, static_cast<unsigned long long>(size));
+    return ReadStatus::Oversized;
   }
-  for (uint32_t index = 0; index < header.recordCount; ++index) {
-    RecordBytes recordBytes{};
-    PokemonRecord record{};
-    if (!readExact(file, recordBytes.data(), recordBytes.size()) || !decodeRecord(recordBytes, record) ||
-        record.recordId <= previousRecordId || !isSpeciesMarked(state.caughtSpecies, record.speciesId)) {
-      LOG_ERR("PokemonStore", "Invalid record in %s", path);
-      file.close();
-      return InspectionResult::Corrupt;
-    }
-    crc = updateSnapshotCrc32(crc, recordBytes.data(), recordBytes.size());
-    previousRecordId = record.recordId;
-    for (size_t slot = 0; slot < PARTY_SIZE; ++slot) {
-      if (state.partyRecordIds[slot] == record.recordId) foundPartySlots |= static_cast<uint8_t>(1U << slot);
-    }
-    for (size_t eventIndex = 0; eventIndex < state.pendingEvents.size(); ++eventIndex) {
-      if (state.pendingEvents[eventIndex].kind == PendingEventKind::Evolution &&
-          state.pendingEvents[eventIndex].recordId == record.recordId) {
-        foundPendingRecords |= static_cast<uint8_t>(1U << eventIndex);
+  length = static_cast<size_t>(size);
+  const bool ok = !length || file.read(bytes, length) == static_cast<int>(length);
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot read %s", path);
+    return ReadStatus::Error;
+  }
+  if (!length) LOG_ERR("PKMN", "Invalid size for %s", path);
+  return ReadStatus::Ok;
+}
+
+bool isKnownOldOrCorruptCurrent(const uint8_t* bytes, size_t length, bool oversized) {
+  if (length < 6) return !oversized;
+  if (std::memcmp(bytes, "PKSV", 4) != 0) return !oversized;
+  return save::read16(bytes + 4) <= 3;
+}
+
+bool readCurrent(uint8_t slotIndex, uint8_t bank, uint8_t* bytes, size_t& length, SaveHeader& header,
+                 bool loading = false, bool* sawOversizedProtected = nullptr) {
+  const char* path = SLOT_FILES[slotIndex][bank];
+  const auto status = readFile(path, bytes, length);
+  if (status == ReadStatus::Error) return false;
+  header = {};
+  if (status == ReadStatus::Absent) return true;
+  if (status == ReadStatus::Oversized) {
+    const bool safeToReplace = isKnownOldOrCorruptCurrent(bytes, length, true);
+    if (!safeToReplace && sawOversizedProtected) *sawOversizedProtected = true;
+    // On load, skip the oversized slot so another valid v1/v2 slot can still load.
+    // On save, refuse to overwrite future versions or unprovable oversized files.
+    return loading || safeToReplace;
+  }
+  if (!length || inspectSave(bytes, length, header)) return true;
+  LOG_ERR("PKMN", "Invalid save header or checksum in %s", path);
+  // Leave future formats untouched.
+  return loading || isKnownOldOrCorruptCurrent(bytes, length, false);
+}
+
+bool same(const SaveHeader& a, const SaveHeader& b) { return a.generation == b.generation && a.crc == b.crc; }
+
+bool isOversizedLegacyHeader(const uint8_t* bytes, size_t length) {
+  return length >= 6 && std::memcmp(bytes, "PKV2", 4) == 0 &&
+         (save::read16(bytes + 4) == 1 || save::read16(bytes + 4) == 2);
+}
+
+LegacySaveStatus legacy(LegacySavePreview& preview, PokemonState* state, RandomSource* rng, uint32_t expectedSequence) {
+  auto bytes = scratch();
+  if (!bytes) return LegacySaveStatus::ReadError;
+  LegacySavePreview bestImportable{};
+  LegacySavePreview bestIncompatible{};
+  uint32_t highestValidSequence = 0;
+  bool highestValidIncompatible = false;
+  bool sawOversizedIncompatible = false;
+  uint8_t chosen = 0;
+  size_t n = 0;
+  for (uint8_t i = 0; i < 2; ++i) {
+    const auto status = readFile(LEGACY[i], bytes.get(), n);
+    if (status == ReadStatus::Error) return LegacySaveStatus::ReadError;
+    if (status == ReadStatus::Absent) continue;
+    if (status == ReadStatus::Oversized) {
+      if (isOversizedLegacyHeader(bytes.get(), n)) {
+        sawOversizedIncompatible = true;
+      } else {
+        LOG_ERR("PKMN", "Oversized non-legacy file %s", LEGACY[i]);
       }
+      continue;
+    }
+    if (!n) continue;
+    LegacySavePreview candidate;
+    const auto inspected = pokemon::inspectLegacySave(bytes.get(), n, candidate);
+    if (inspected == LegacySaveStatus::Ready) {
+      if (candidate.sequence > bestImportable.sequence) {
+        bestImportable = candidate;
+        chosen = i;
+      }
+      if (candidate.sequence > highestValidSequence) {
+        highestValidSequence = candidate.sequence;
+        highestValidIncompatible = false;
+      }
+    } else if (inspected == LegacySaveStatus::Incompatible) {
+      if (candidate.sequence > bestIncompatible.sequence) bestIncompatible = candidate;
+      if (candidate.sequence > highestValidSequence) {
+        highestValidSequence = candidate.sequence;
+        highestValidIncompatible = true;
+      }
+    } else {
+      LOG_ERR("PKMN", "Invalid legacy file %s", LEGACY[i]);
     }
   }
-
-  uint8_t requiredPartySlots = 0;
-  for (size_t slot = 0; slot < PARTY_SIZE && state.partyRecordIds[slot] != 0; ++slot) {
-    requiredPartySlots |= static_cast<uint8_t>(1U << slot);
+  if (!bestImportable.sequence) {
+    if (bestIncompatible.sequence || sawOversizedIncompatible) {
+      preview = bestIncompatible;
+      return LegacySaveStatus::Incompatible;
+    }
+    return LegacySaveStatus::Absent;
   }
-  uint8_t crcBytes[POKEMON_SNAPSHOT_CRC_BYTES]{};
-  if (foundPartySlots != requiredPartySlots || foundPendingRecords != requiredPendingRecords ||
-      !readExact(file, crcBytes, sizeof(crcBytes))) {
-    LOG_ERR("PokemonStore", "Unresolved state reference in %s", path);
-    file.close();
-    return InspectionResult::Corrupt;
+  const auto resultStatus = (highestValidIncompatible || sawOversizedIncompatible) ? LegacySaveStatus::OlderSnapshotOnly
+                                                                                   : LegacySaveStatus::Ready;
+  if (state) {
+    if (expectedSequence && bestImportable.sequence != expectedSequence) {
+      LOG_ERR("PKMN", "Legacy save sequence changed (%u != %u)", bestImportable.sequence, expectedSequence);
+      return LegacySaveStatus::ReadError;
+    }
+    if (readFile(LEGACY[chosen], bytes.get(), n) != ReadStatus::Ok || !n ||
+        save::read32(bytes.get() + 8) != bestImportable.sequence || !importLegacySave(bytes.get(), n, *state, *rng)) {
+      LOG_ERR("PKMN", "Cannot convert legacy save");
+      return LegacySaveStatus::ReadError;
+    }
   }
-  file.close();
-  if (finishSnapshotCrc32(crc) != read32(crcBytes)) {
-    LOG_ERR("PokemonStore", "CRC mismatch in %s", path);
-    return InspectionResult::Corrupt;
-  }
-  outputHeader = header;
-  return InspectionResult::Ready;
+  preview = bestImportable;
+  return resultStatus;
 }
-
-bool sequenceIsNewer(const uint32_t candidate, const uint32_t current) {
-  return candidate != current && candidate - current < 0x80000000U;
-}
-
-bool recordIsInParty(const PokemonState& state, const uint32_t recordId) {
-  return std::any_of(state.partyRecordIds.begin(), state.partyRecordIds.end(),
-                     [recordId](const uint32_t partyRecordId) { return partyRecordId == recordId; });
-}
-
 }  // namespace
 
-StoreBeginResult PokemonStore::begin() {
-  ready_ = false;
-  writable_ = false;
-  activeHeader_ = {};
-  activeIsA_ = false;
-  if (!Storage.ensureDirectoryExists(STORE_DIRECTORY)) {
-    LOG_ERR("PokemonStore", "Failed to prepare data directory");
-    return StoreBeginResult::Corrupt;
-  }
-
-  SnapshotHeader headerA{};
-  SnapshotHeader headerB{};
-  InspectionResult resultA = inspectSnapshot(STORE_PATH_A, headerA);
-  InspectionResult resultB = inspectSnapshot(STORE_PATH_B, headerB);
-  if (resultA == InspectionResult::Missing && resultB == InspectionResult::Missing) {
-    SnapshotHeader legacyHeaderA{};
-    SnapshotHeader legacyHeaderB{};
-    const InspectionResult legacyResultA = inspectSnapshot(LEGACY_STORE_PATH_A, legacyHeaderA);
-    const InspectionResult legacyResultB = inspectSnapshot(LEGACY_STORE_PATH_B, legacyHeaderB);
-    if (legacyResultA == InspectionResult::Unsupported || legacyResultB == InspectionResult::Unsupported) {
-      if (legacyResultA == InspectionResult::Corrupt || legacyResultB == InspectionResult::Corrupt) {
-        return StoreBeginResult::Corrupt;
-      }
-      return StoreBeginResult::Unsupported;
-    }
-    if (legacyResultA == InspectionResult::Ready || legacyResultB == InspectionResult::Ready) {
-      const bool legacyIsA = legacyResultA == InspectionResult::Ready &&
-                             (legacyResultB != InspectionResult::Ready ||
-                              !sequenceIsNewer(legacyHeaderB.sequence, legacyHeaderA.sequence));
-      const char* legacyPath = legacyIsA ? LEGACY_STORE_PATH_A : LEGACY_STORE_PATH_B;
-      const SnapshotHeader legacyHeader = legacyIsA ? legacyHeaderA : legacyHeaderB;
-      if (!Storage.rename(legacyPath, STORE_PATH_A)) {
-        LOG_ERR("PokemonStore", "Failed to migrate legacy save filename");
-        return StoreBeginResult::Corrupt;
-      }
-      resultA = inspectSnapshot(STORE_PATH_A, headerA);
-      if (resultA != InspectionResult::Ready || headerA != legacyHeader) {
-        LOG_ERR("PokemonStore", "Migrated legacy save failed verification");
-        return StoreBeginResult::Corrupt;
-      }
-      LOG_INF("PokemonStore", "Migrated legacy save filename");
-    } else if (legacyResultA != InspectionResult::Missing || legacyResultB != InspectionResult::Missing) {
-      return StoreBeginResult::Corrupt;
-    }
-  }
-  if (resultA == InspectionResult::Unsupported || resultB == InspectionResult::Unsupported) {
-    if (resultA == InspectionResult::Corrupt || resultB == InspectionResult::Corrupt) {
-      return StoreBeginResult::Corrupt;
-    }
-    // A downgraded build must not overwrite the slot owned by a newer format.
-    return StoreBeginResult::Unsupported;
-  }
-  if (resultA == InspectionResult::Ready || resultB == InspectionResult::Ready) {
-    activeIsA_ = resultA == InspectionResult::Ready &&
-                 (resultB != InspectionResult::Ready || !sequenceIsNewer(headerB.sequence, headerA.sequence));
-    activeHeader_ = activeIsA_ ? headerA : headerB;
-    ready_ = true;
-    writable_ = true;
-    return StoreBeginResult::Ready;
-  }
-  if (resultA == InspectionResult::Missing && resultB == InspectionResult::Missing) {
-    writable_ = true;
-    return StoreBeginResult::Empty;
-  }
-  return StoreBeginResult::Corrupt;
-}
-
-bool PokemonStore::loadState(PokemonState& output) const {
-  if (!ready_) return false;
-  const char* path = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
-  FsFile file = Storage.open(path, O_RDONLY);
-  if (!file || !file.seek(POKEMON_SNAPSHOT_HEADER_BYTES)) {
-    LOG_ERR("PokemonStore", "Failed to open active state");
-    file.close();
+bool PokemonStore::sleepCardEnabled() {
+  if (!Storage.ready() || !Storage.exists(SLEEP_CARD)) return false;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", SLEEP_CARD, file)) {
+    LOG_ERR("PKMN", "Cannot open %s", SLEEP_CARD);
     return false;
   }
-  StateBytes bytes{};
-  const size_t stateSize = snapshotStateBytes(activeHeader_.version);
-  const bool readOk = stateSize != 0 && readExact(file, bytes.data(), stateSize);
-  file.close();
-  if (!readOk || !decodeState(bytes.data(), stateSize, activeHeader_.version, output)) {
-    LOG_ERR("PokemonStore", "Failed to decode active state");
+  uint8_t value = 0;
+  const bool ok = file.fileSize64() == 1 && file.read(&value, 1) == 1 && value <= 1;
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot read %s", SLEEP_CARD);
+    return false;
+  }
+  return value == 1;
+}
+
+bool PokemonStore::setSleepCardEnabled(bool enabled) {
+  // The Hub only offers this after the save directory has been created.
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", SLEEP_CARD, file)) {
+    LOG_ERR("PKMN", "Cannot open %s for writing", SLEEP_CARD);
+    return false;
+  }
+  const uint8_t value = enabled;
+  const bool ok = file.write(&value, 1) == 1 && file.sync();
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot write %s", SLEEP_CARD);
     return false;
   }
   return true;
 }
 
-bool PokemonStore::commit(const PokemonState& state, const RecordMutation& mutation) {
-  return writeSnapshot(state, mutation, false);
+uint8_t PokemonStore::activeSlot() {
+  if (!Storage.ready() || !Storage.exists(SLOT_FILE)) return 0;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", SLOT_FILE, file)) {
+    LOG_ERR("PKMN", "Cannot open %s", SLOT_FILE);
+    return 0;
+  }
+  uint8_t value = 0;
+  const bool ok = file.fileSize64() == 1 && file.read(&value, 1) == 1 && value < SAVE_SLOT_COUNT;
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot read %s", SLOT_FILE);
+    return 0;
+  }
+  return value;
 }
 
-bool PokemonStore::writeSnapshot(const PokemonState& state, const RecordMutation& mutation, const bool discardRecords) {
-  const bool appending = mutation.kind == RecordMutationKind::Append;
-  const bool replacing = mutation.kind == RecordMutationKind::Replace;
-  if (!writable_ || !validateState(state) || (discardRecords && mutation.kind != RecordMutationKind::None) ||
-      ((appending || replacing) &&
-       (mutation.requestedRecordId != mutation.record.recordId || !validateRecord(mutation.record))) ||
-      (replacing && (!ready_ || discardRecords)) ||
-      (!appending && !replacing && mutation.kind != RecordMutationKind::None)) {
+bool PokemonStore::setActiveSlot(uint8_t slot) {
+  if (slot >= SAVE_SLOT_COUNT || !Storage.ensureDirectoryExists("/.crosspoint")) return false;
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", SLOT_FILE, file)) {
+    LOG_ERR("PKMN", "Cannot open %s for writing", SLOT_FILE);
     return false;
   }
-
-  const bool preserveRecords = ready_ && !discardRecords;
-  const uint32_t currentRecordCount = preserveRecords ? activeHeader_.recordCount : 0;
-  if (appending && currentRecordCount == UINT32_MAX) return false;
-
-  const uint32_t nextSequence =
-      !ready_ ? 1U : (activeHeader_.sequence == UINT32_MAX ? 1U : activeHeader_.sequence + 1U);
-  StateBytes stateBytes{};
-  const SnapshotHeader header{nextSequence, currentRecordCount + (appending ? 1U : 0U)};
-  HeaderBytes headerBytes{};
-  if (!encodeState(state, stateBytes) || !encodeSnapshotHeader(header, headerBytes)) return false;
-  write32(stateBytes.data() + 108, nextSequence);
-  RecordBytes mutationRecordBytes{};
-  if ((appending || replacing) && !encodeRecord(mutation.record, mutationRecordBytes)) return false;
-
-  const bool destinationIsA = !ready_ || !activeIsA_;
-  const char* destinationPath = destinationIsA ? STORE_PATH_A : STORE_PATH_B;
-  FsFile source;
-  if (preserveRecords) {
-    const char* sourcePath = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
-    source = Storage.open(sourcePath, O_RDONLY);
-    if (!source || !source.seek(recordsOffset(activeHeader_))) {
-      LOG_ERR("PokemonStore", "Failed to open active snapshot records");
-      source.close();
-      return false;
-    }
-  }
-  FsFile destination = Storage.open(destinationPath, O_WRONLY | O_CREAT | O_TRUNC);
-  if (!destination) {
-    LOG_ERR("PokemonStore", "Failed to open inactive snapshot");
-    if (preserveRecords) source.close();
+  const bool ok = file.write(&slot, 1) == 1 && file.sync();
+  if (!file.close() || !ok) {
+    LOG_ERR("PKMN", "Cannot write %s", SLOT_FILE);
     return false;
   }
-
-  uint32_t crc = updateSnapshotCrc32(POKEMON_SNAPSHOT_CRC32_INITIAL, headerBytes.data(), headerBytes.size());
-  crc = updateSnapshotCrc32(crc, stateBytes.data(), stateBytes.size());
-  bool writeOk = writeExact(destination, headerBytes.data(), headerBytes.size()) &&
-                 writeExact(destination, stateBytes.data(), stateBytes.size());
-  uint32_t lastRecordId = 0;
-  bool replacementFound = !replacing;
-  for (uint32_t index = 0; writeOk && index < currentRecordCount; ++index) {
-    RecordBytes recordBytes{};
-    writeOk = readExact(source, recordBytes.data(), recordBytes.size());
-    if (writeOk) {
-      const uint32_t recordId = read32(recordBytes.data());
-      writeOk = recordId > lastRecordId;
-      lastRecordId = recordId;
-      const bool useReplacement = replacing && recordId == mutation.requestedRecordId;
-      const RecordBytes& outputBytes = useReplacement ? mutationRecordBytes : recordBytes;
-      writeOk = writeOk && writeExact(destination, outputBytes.data(), outputBytes.size());
-      if (writeOk) crc = updateSnapshotCrc32(crc, outputBytes.data(), outputBytes.size());
-      if (writeOk && useReplacement) replacementFound = true;
-    }
-  }
-  if (appending) {
-    writeOk = writeOk && mutation.record.recordId > lastRecordId &&
-              writeExact(destination, mutationRecordBytes.data(), mutationRecordBytes.size());
-    if (writeOk) crc = updateSnapshotCrc32(crc, mutationRecordBytes.data(), mutationRecordBytes.size());
-  }
-  writeOk = writeOk && replacementFound;
-  const bool sourceCloseOk = !preserveRecords || source.close();
-  uint8_t crcBytes[POKEMON_SNAPSHOT_CRC_BYTES]{};
-  write32(crcBytes, finishSnapshotCrc32(crc));
-  writeOk = writeOk && writeExact(destination, crcBytes, sizeof(crcBytes)) && destination.sync();
-  const bool closeOk = destination.close();
-  if (!writeOk || !sourceCloseOk || !closeOk) {
-    LOG_ERR("PokemonStore", "Failed to write inactive snapshot");
-    return false;
-  }
-
-  SnapshotHeader verified{};
-  if (inspectSnapshot(destinationPath, verified) != InspectionResult::Ready || verified != header) {
-    LOG_ERR("PokemonStore", "Inactive snapshot verification failed");
-    return false;
-  }
-  activeHeader_ = verified;
-  activeIsA_ = destinationIsA;
-  ready_ = true;
   return true;
 }
 
-bool PokemonStore::readRecord(const uint32_t recordId, PokemonRecord& output) const {
-  if (!ready_ || recordId == 0) return false;
-  const char* path = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
-  FsFile file = Storage.open(path, O_RDONLY);
-  if (!file || !file.seek(recordsOffset(activeHeader_))) {
-    LOG_ERR("PokemonStore", "Failed to open active records");
-    file.close();
+bool PokemonStore::peekSlot(uint8_t slot, SaveSlotSummary& out) {
+  out = {};
+  if (slot >= SAVE_SLOT_COUNT) return false;
+  auto bytes = scratch();
+  if (!bytes) return false;
+  SaveHeader headers[2]{};
+  size_t n = 0;
+  bool sawOversizedProtected = false;
+  if (!readCurrent(slot, 0, bytes.get(), n, headers[0], true, &sawOversizedProtected) ||
+      !readCurrent(slot, 1, bytes.get(), n, headers[1], true, &sawOversizedProtected))
+    return false;
+  uint8_t bank = headers[0].generation > headers[1].generation ? 0 : 1;
+  if (!headers[bank].generation) return true;
+  auto temp = makeUniqueNoThrow<PokemonState>();
+  if (!temp) {
+    LOG_ERR("PKMN", "Cannot allocate %zu peek state bytes", sizeof(PokemonState));
     return false;
   }
-  for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
-    RecordBytes bytes{};
-    PokemonRecord candidate{};
-    if (!readExact(file, bytes.data(), bytes.size()) || !decodeRecord(bytes, candidate)) {
-      LOG_ERR("PokemonStore", "Failed to decode active record");
-      file.close();
-      return false;
-    }
-    if (candidate.recordId == recordId) {
-      file.close();
-      output = candidate;
+  for (unsigned pass = 0; pass < 2 && headers[bank].generation; ++pass) {
+    if ((pass || !bank) && readFile(SLOT_FILES[slot][bank], bytes.get(), n) != ReadStatus::Ok) return false;
+    SaveHeader header;
+    uint32_t seed = 0;
+    if (decodeSave(bytes.get(), n, *temp, seed, header) && same(header, headers[bank])) {
+      if (temp->starterSpeciesId && temp->party.count) {
+        out.occupied = true;
+        out.leadSpeciesId = temp->party.members[0].speciesId;
+        out.leadLevel = temp->party.members[0].level;
+        out.badges = temp->battleProgress > GYM_TOWN_COUNT ? GYM_TOWN_COUNT : temp->battleProgress;
+        uint16_t caught = 0;
+        for (uint16_t id = 1; id <= KANTO_SPECIES_COUNT; ++id) caught += isSpeciesMarked(temp->caught, id);
+        out.caught = caught;
+        out.readingMinutes = temp->readingMinutes;
+      }
       return true;
     }
-    if (candidate.recordId > recordId) break;
+    bank ^= 1;
   }
+  return true;
+}
+
+void PokemonStore::loadRecap(uint8_t slot, uint32_t& minutes, uint32_t& xp) {
+  minutes = 0;
+  xp = 0;
+  if (!Storage.ready() || !Storage.exists(RECAP_FILE)) return;
+  FsFile file;
+  if (!Storage.openFileForRead("PKMN", RECAP_FILE, file)) return;
+  uint8_t buf[9]{};
+  const bool ok = file.fileSize64() == sizeof(buf) && file.read(buf, sizeof(buf)) == static_cast<int>(sizeof(buf));
   file.close();
-  return false;
+  if (!ok || buf[0] != slot) return;
+  minutes = save::read32(buf + 1);
+  xp = save::read32(buf + 5);
 }
 
-bool PokemonStore::loadOwnedEvolutionNeeds(OwnedEvolutionNeeds& output) const {
-  output = {};
-  if (!ready_) return false;
-
-  const char* path = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
-  FsFile file = Storage.open(path, O_RDONLY);
-  if (!file || !file.seek(recordsOffset(activeHeader_))) {
-    LOG_ERR("PokemonStore", "Failed to open owned records");
-    file.close();
-    return false;
+void PokemonStore::saveRecap(uint8_t slot, uint32_t minutes, uint32_t xp) {
+  if (!Storage.ready() || !Storage.ensureDirectoryExists("/.crosspoint")) return;
+  if (!minutes) {
+    clearRecap();
+    return;
   }
-
-  for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
-    RecordBytes bytes{};
-    PokemonRecord record{};
-    if (!readExact(file, bytes.data(), bytes.size()) || !decodeRecord(bytes, record)) {
-      LOG_ERR("PokemonStore", "Failed to scan owned evolution needs");
-      file.close();
-      return false;
-    }
-    for (const EvolutionRule& rule : evolutionsFor(record.speciesId)) {
-      const uint8_t item = static_cast<uint8_t>(rule.item);
-      if (rule.trigger == EvolutionTrigger::Item && item >= 1 && item <= EVOLUTION_ITEM_COUNT) {
-        output.mask |= static_cast<uint8_t>(1U << (item - 1U));
-      }
-    }
-  }
-  return file.close();
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", RECAP_FILE, file)) return;
+  uint8_t buf[9]{};
+  buf[0] = slot;
+  save::write32(buf + 1, minutes);
+  save::write32(buf + 5, xp);
+  file.write(buf, sizeof(buf));
+  file.sync();
+  file.close();
 }
 
-bool PokemonStore::readPcPage(const PcOrder order, size_t offset, const std::span<PokemonRecord> output,
-                              size_t& count) const {
-  count = 0;
-  if (!ready_ || output.empty() || order > PcOrder::Alphabetical) return false;
-  PokemonState state{};
-  if (!loadState(state)) return false;
-  const char* path = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
-  FsFile file = Storage.open(path, O_RDONLY);
-  const size_t activeRecordsOffset = recordsOffset(activeHeader_);
-  if (!file || !file.seek(activeRecordsOffset)) {
-    LOG_ERR("PokemonStore", "Failed to open PC records");
-    file.close();
+void PokemonStore::clearRecap() {
+  if (!Storage.ready() || !Storage.exists(RECAP_FILE)) return;
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", RECAP_FILE, file)) return;
+  const uint8_t zeros[9]{};
+  file.write(zeros, sizeof(zeros));
+  file.sync();
+  file.close();
+}
+
+bool PokemonStore::load(PokemonState& state, uint32_t& rng) {
+  loaded_ = false;
+  attempted_ = {};
+  slotIndex_ = activeSlot();
+  auto bytes = scratch();
+  size_t n = 0;
+  bool sawOversizedProtected = false;
+  if (!bytes || !readCurrent(slotIndex_, 0, bytes.get(), n, slots_[0], true, &sawOversizedProtected) ||
+      !readCurrent(slotIndex_, 1, bytes.get(), n, slots_[1], true, &sawOversizedProtected))
     return false;
+  active_ = slots_[0].generation > slots_[1].generation ? 0 : 1;
+  for (unsigned pass = 0; pass < 2 && generation(); ++pass) {
+    if ((pass || !active_) && readFile(SLOT_FILES[slotIndex_][active_], bytes.get(), n) != ReadStatus::Ok) return false;
+    SaveHeader header;
+    uint32_t seed = 0;
+    if (decodeSave(bytes.get(), n, state, seed, header) && same(header, slots_[active_])) {
+      rng = seed;
+      loaded_ = true;
+      return true;
+    }
+    LOG_ERR("PKMN", "Invalid save payload in %s", SLOT_FILES[slotIndex_][active_]);
+    active_ ^= 1;
   }
-
-  size_t written = 0;
-  if (order == PcOrder::CatchDate) {
-    for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
-      RecordBytes bytes{};
-      PokemonRecord record{};
-      if (!readExact(file, bytes.data(), bytes.size()) || !decodeRecord(bytes, record)) {
-        LOG_ERR("PokemonStore", "Failed to read PC capture order");
-        file.close();
-        return false;
-      }
-      if (recordIsInParty(state, record.recordId)) continue;
-      if (offset != 0) {
-        --offset;
-        continue;
-      }
-      output[written++] = record;
-      if (written == output.size()) break;
-    }
-    if (!file.close()) {
-      LOG_ERR("PokemonStore", "Failed to close PC capture order");
-      return false;
-    }
-    count = written;
-    return true;
-  }
-
-  PokedexBits pcSpecies{};
-  for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
-    RecordBytes bytes{};
-    PokemonRecord record{};
-    if (!readExact(file, bytes.data(), bytes.size()) || !decodeRecord(bytes, record) ||
-        (!recordIsInParty(state, record.recordId) && !markSpecies(pcSpecies, record.speciesId))) {
-      LOG_ERR("PokemonStore", "Failed to scan PC species");
-      file.close();
-      return false;
-    }
-  }
-
-  const auto appendSpecies = [&](const uint16_t speciesId) {
-    if (!file.seek(activeRecordsOffset)) return false;
-    for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
-      RecordBytes bytes{};
-      PokemonRecord record{};
-      if (!readExact(file, bytes.data(), bytes.size()) || !decodeRecord(bytes, record)) return false;
-      if (record.speciesId != speciesId || recordIsInParty(state, record.recordId)) continue;
-      if (offset != 0) {
-        --offset;
-        continue;
-      }
-      output[written++] = record;
-      if (written == output.size()) return true;
-    }
-    return true;
-  };
-
-  if (order == PcOrder::PokedexNumber) {
-    for (uint16_t speciesId = 1; speciesId <= KANTO_SPECIES_COUNT && written < output.size(); ++speciesId) {
-      if (isSpeciesMarked(pcSpecies, speciesId) && !appendSpecies(speciesId)) {
-        LOG_ERR("PokemonStore", "Failed to order PC by Pokedex number");
-        file.close();
-        return false;
-      }
-    }
-  } else {
-    uint16_t previousSpeciesId = 0;
-    while (written < output.size()) {
-      uint16_t nextSpeciesId = 0;
-      for (uint16_t speciesId = 1; speciesId <= KANTO_SPECIES_COUNT; ++speciesId) {
-        if (!isSpeciesMarked(pcSpecies, speciesId)) continue;
-        const char* name = speciesData(speciesId)->name;
-        if (previousSpeciesId != 0 && std::strcmp(name, speciesData(previousSpeciesId)->name) <= 0) continue;
-        if (nextSpeciesId == 0 || std::strcmp(name, speciesData(nextSpeciesId)->name) < 0) nextSpeciesId = speciesId;
-      }
-      if (nextSpeciesId == 0) break;
-      if (!appendSpecies(nextSpeciesId)) {
-        LOG_ERR("PokemonStore", "Failed to order PC alphabetically");
-        file.close();
-        return false;
-      }
-      previousSpeciesId = nextSpeciesId;
-    }
-  }
-  if (!file.close()) {
-    LOG_ERR("PokemonStore", "Failed to close ordered PC page");
-    return false;
-  }
-  count = written;
+  if (generation() || sawOversizedProtected) return false;
+  save::reset(state);
+  loaded_ = true;
   return true;
 }
 
-bool PokemonStore::reset() {
-  if (!writable_) return false;
-  const PokemonState empty{};
-  if (!writeSnapshot(empty, {}, true)) {
-    LOG_ERR("PokemonStore", "Failed to commit empty reset snapshot");
+bool PokemonStore::save(const PokemonState& state, uint32_t rng) {
+  if (!loaded_ || generation() == UINT32_MAX) {
+    LOG_ERR("PKMN", "No writable generation");
     return false;
   }
+  auto bytes = scratch();
+  if (!bytes) return false;
+  const uint8_t target = active_ ^ 1;
+  size_t n = 0;
+  SaveHeader disk;
+  // Reject a stale writer, including an import started before another save appeared.
+  if (!readCurrent(slotIndex_, active_, bytes.get(), n, disk) || !same(disk, slots_[active_]) ||
+      !readCurrent(slotIndex_, target, bytes.get(), n, disk) ||
+      (disk.generation && !same(disk, slots_[target]) && !same(disk, attempted_))) {
+    LOG_ERR("PKMN", "Save slots changed or unreadable");
+    return false;
+  }
+  const size_t length = encodeSave(state, rng, generation() + 1, bytes.get(), MAX_SAVE_BYTES);
+  if (!length || !Storage.ensureDirectoryExists("/.crosspoint")) {
+    LOG_ERR("PKMN", "Cannot prepare save");
+    return false;
+  }
+  FsFile file;
+  if (!Storage.openFileForWrite("PKMN", SLOT_FILES[slotIndex_][target], file)) {
+    LOG_ERR("PKMN", "Cannot write %s", SLOT_FILES[slotIndex_][target]);
+    return false;
+  }
+  attempted_ = {generation() + 1, save::read32(bytes.get() + 14)};
+  const bool wrote = file.write(bytes.get(), length) == length && file.sync();
+  if (!file.close() || !wrote || !readCurrent(slotIndex_, target, bytes.get(), n, disk) || n != length ||
+      !same(disk, attempted_)) {
+    LOG_ERR("PKMN", "Write or verification failed for %s", SLOT_FILES[slotIndex_][target]);
+    return false;
+  }
+  slots_[target] = disk;
+  active_ = target;
+  attempted_ = {};
   return true;
 }
 
+LegacySaveStatus PokemonStore::inspectLegacySave(LegacySavePreview& preview) const {
+  return legacy(preview, nullptr, nullptr, 0);
+}
+bool PokemonStore::peekLegacySave(LegacySavePreview& preview) const {
+  const auto status = inspectLegacySave(preview);
+  return status == LegacySaveStatus::Ready || status == LegacySaveStatus::OlderSnapshotOnly;
+}
+bool PokemonStore::importLegacySave(PokemonState& state, RandomSource& rng, uint32_t expectedSequence) const {
+  LegacySavePreview preview;
+  const auto status = legacy(preview, &state, &rng, expectedSequence);
+  return status == LegacySaveStatus::Ready || status == LegacySaveStatus::OlderSnapshotOnly;
+}
 }  // namespace pokemon
-
 #endif

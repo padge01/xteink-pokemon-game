@@ -12,36 +12,24 @@ void ButtonNavigator::onPrevious(const Callback& callback) {
   onPreviousContinuous(callback);
 }
 
-void ButtonNavigator::onPressAndContinuous(const Buttons buttons, const Callback& callback) {
+void ButtonNavigator::onPressAndContinuous(const Buttons& buttons, const Callback& callback) {
   onPress(buttons, callback);
   onContinuous(buttons, callback);
 }
 
-void ButtonNavigator::onNextPress(const Callback& callback) {
-  onPress({MappedInputManager::Button::Down, MappedInputManager::Button::Right}, callback);
-}
+void ButtonNavigator::onNextPress(const Callback& callback) { onPress(getNextButtons(), callback); }
 
-void ButtonNavigator::onPreviousPress(const Callback& callback) {
-  onPress({MappedInputManager::Button::Up, MappedInputManager::Button::Left}, callback);
-}
+void ButtonNavigator::onPreviousPress(const Callback& callback) { onPress(getPreviousButtons(), callback); }
 
-void ButtonNavigator::onNextRelease(const Callback& callback) {
-  onRelease({MappedInputManager::Button::Down, MappedInputManager::Button::Right}, callback);
-}
+void ButtonNavigator::onNextRelease(const Callback& callback) { onRelease(getNextButtons(), callback); }
 
-void ButtonNavigator::onPreviousRelease(const Callback& callback) {
-  onRelease({MappedInputManager::Button::Up, MappedInputManager::Button::Left}, callback);
-}
+void ButtonNavigator::onPreviousRelease(const Callback& callback) { onRelease(getPreviousButtons(), callback); }
 
-void ButtonNavigator::onNextContinuous(const Callback& callback) {
-  onContinuous({MappedInputManager::Button::Down, MappedInputManager::Button::Right}, callback);
-}
+void ButtonNavigator::onNextContinuous(const Callback& callback) { onContinuous(getNextButtons(), callback); }
 
-void ButtonNavigator::onPreviousContinuous(const Callback& callback) {
-  onContinuous({MappedInputManager::Button::Up, MappedInputManager::Button::Left}, callback);
-}
+void ButtonNavigator::onPreviousContinuous(const Callback& callback) { onContinuous(getPreviousButtons(), callback); }
 
-void ButtonNavigator::onPress(const Buttons buttons, const Callback& callback) {
+void ButtonNavigator::onPress(const Buttons& buttons, const Callback& callback) {
   const bool wasPressed = std::any_of(buttons.begin(), buttons.end(), [](const MappedInputManager::Button button) {
     return mappedInput != nullptr && mappedInput->wasPressed(button);
   });
@@ -51,36 +39,50 @@ void ButtonNavigator::onPress(const Buttons buttons, const Callback& callback) {
   }
 }
 
-void ButtonNavigator::onRelease(const Buttons buttons, const Callback& callback) {
+void ButtonNavigator::onRelease(const Buttons& buttons, const Callback& callback) {
   const bool wasReleased = std::any_of(buttons.begin(), buttons.end(), [](const MappedInputManager::Button button) {
     return mappedInput != nullptr && mappedInput->wasReleased(button);
   });
 
   if (wasReleased) {
-    if (lastContinuousNavTime == 0) {
+    if (!hasRepeated) {
       callback();
     }
 
-    lastContinuousNavTime = 0;
+    hasRepeated = false;
   }
 }
 
-void ButtonNavigator::onContinuous(const Buttons buttons, const Callback& callback) {
+void ButtonNavigator::onContinuous(const Buttons& buttons, const Callback& callback) {
+  const bool wasPressed = std::any_of(buttons.begin(), buttons.end(), [](const MappedInputManager::Button button) {
+    return mappedInput != nullptr && mappedInput->wasPressed(button);
+  });
+  if (wasPressed) {
+    // A render wait can age a sampled press before the activity receives it.
+    // Give this press its own repeat window; never count it as a hold as well.
+    lastPressTime = mappedInput->buttonSampleTime();
+    hasRepeated = false;
+    return;
+  }
+
   const bool isPressed = std::any_of(buttons.begin(), buttons.end(), [this](const MappedInputManager::Button button) {
     return mappedInput != nullptr && mappedInput->isPressed(button) && shouldNavigateContinuously();
   });
 
   if (isPressed) {
     callback();
-    lastContinuousNavTime = millis();
+    lastContinuousNavTime = mappedInput->buttonSampleTime();
+    hasRepeated = true;
   }
 }
 
 bool ButtonNavigator::shouldNavigateContinuously() const {
   if (!mappedInput) return false;
 
-  const bool buttonHeldLongEnough = mappedInput->getHeldTime() > continuousStartMs;
-  const bool navigationIntervalElapsed = (millis() - lastContinuousNavTime) > continuousIntervalMs;
+  const uint32_t now = mappedInput->buttonSampleTime();
+  const bool buttonHeldLongEnough =
+      mappedInput->getHeldTime() > continuousStartMs && (now - lastPressTime) > continuousStartMs;
+  const bool navigationIntervalElapsed = !hasRepeated || (now - lastContinuousNavTime) > continuousIntervalMs;
 
   return buttonHeldLongEnough && navigationIntervalElapsed;
 }

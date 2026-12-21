@@ -1,9 +1,3 @@
 #pragma once
-
-#define LOG_ERR(...) \
-  do {               \
-  } while (false)
-
-#define LOG_INF(...) \
-  do {               \
-  } while (false)
+#include <cstdio>
+#define LOG_ERR(tag, ...) std::fprintf(stderr, __VA_ARGS__)

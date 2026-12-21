@@ -5,6 +5,50 @@ h2 {
       font-weight: 600;
       letter-spacing: -0.01em;
     }
+.status-bar-editor {
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      margin: 14px 0;
+    }
+.status-bar-editor h3 {
+      margin: 0 0 8px;
+      color: var(--title-color);
+    }
+.status-bar-preview {
+      margin-top: 12px;
+      padding: 8px;
+      background: white;
+      color: black;
+      border: 1px solid var(--border-color);
+      font-size: 12px;
+    }
+.status-bar-preview-items {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+.status-bar-preview-items span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+.status-bar-preview-items span:nth-child(2) { text-align: center; }
+.status-bar-preview-items span:nth-child(3) { text-align: right; }
+.status-bar-preview-centered { display: block; text-align: center; }
+.status-bar-preview-centered span { text-overflow: clip; }
+.status-bar-preview-progress {
+      height: 3px;
+      margin: 3px 0;
+      background: #ddd;
+    }
+.status-bar-preview-progress span {
+      display: block;
+      width: 64%;
+      height: 100%;
+      background: black;
+    }
 .setting-row {
       display: flex;
       justify-content: space-between;
@@ -211,3 +255,14 @@ h2 {
         width: unset;
       }
     }
+
+/* OPDS folder controls also fit narrow mobile screens. */
+#opds-container [hidden] { display: none !important; }
+.opds-destination { overflow-wrap: anywhere; margin: 10px 0; }
+.opds-folder-hint { color: var(--label-color); margin: 8px 0 20px; }
+@media (max-width: 540px) {
+  #opds-container .setting-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  #opds-container .setting-control { min-width: 0; }
+  #opds-container .setting-control input,
+  #opds-container .setting-control select { box-sizing: border-box; width: 100%; max-width: 100%; }
+}

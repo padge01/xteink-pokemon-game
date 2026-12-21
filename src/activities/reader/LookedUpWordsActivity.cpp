@@ -57,7 +57,7 @@ void LookedUpWordsActivity::onEnter() {
   topIndex = 0;
   visibleRows = 1;
   uiReady = false;
-  app.setTheme(uiThemeTokens(uiTarget));
+  applySharedUiTheme(app, uiTarget);
   app.on(ACTION_ROW, &LookedUpWordsActivity::onRowEvent, this);
   app.setScreen(&LookedUpWordsActivity::historyScreen, this);
   reloadEntries();
@@ -84,6 +84,11 @@ void LookedUpWordsActivity::onRowEvent(const fui::ActionEvent& event, void* user
   auto* self = static_cast<LookedUpWordsActivity*>(user);
   if (event.value < 0 || event.value >= static_cast<int16_t>(self->entries.size())) return;
   self->selectedIndex = event.value;
+  if (event.longPress) {
+    self->app.clearTapFlash();
+    self->showDeleteConfirmation(false);
+    return;
+  }
   self->app.clearTapFlash();
   self->controller.startLookup(self->entries[self->selectedIndex].word);
 }
@@ -94,10 +99,11 @@ void LookedUpWordsActivity::historyScreen(UiApp::ScreenType& screen, void* user)
 
 void LookedUpWordsActivity::buildHistoryScreen(UiApp::ScreenType& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
-  screen.setContentMargin(
-      fui::Insets{static_cast<int16_t>(metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) +
-                                       metrics.verticalSpacing),
-                  0, static_cast<int16_t>(metrics.buttonHintsHeight + metrics.verticalSpacing), 0});
+  setUiContentMargin(
+      screen, renderer,
+      fui::Insets{
+          static_cast<int16_t>(TouchHeaderBackButton::contentTop(renderer, mappedInput) + metrics.verticalSpacing), 0,
+          static_cast<int16_t>(UITheme::getButtonHintsReserve(renderer) + metrics.verticalSpacing), 0});
 
   fui::ListProps props;
   props.items = uiItems.data();
@@ -105,7 +111,7 @@ void LookedUpWordsActivity::buildHistoryScreen(UiApp::ScreenType& screen) {
   props.selectedIndex = static_cast<int16_t>(selectedIndex);
   props.topIndex = static_cast<uint16_t>(topIndex);
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;
+  props.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
   props.labelText = screen.theme().bodyText;
   props.labelText.maxLines = 2;
   const auto rows = configureUiList(props, screen.theme(), screen.body());
@@ -224,27 +230,8 @@ void LookedUpWordsActivity::loop() {
     return;
   }
 
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  int touchX = 0;
-  int touchY = 0;
-  if (mappedInput.isScreenTouchLongPress(touchX, touchY, Dictionary::LONG_PRESS_MS)) {
-    const int contentTop =
-        metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + metrics.verticalSpacing;
-    const int rowHeight = uiListRowHeight(app.theme(), UiListRowType::SingleLine);
-    const int rowStep = rowHeight + app.theme().listRowGap;
-    const int row = rowStep > 0 ? (touchY - contentTop) / rowStep : -1;
-    const int heldIndex = topIndex + row;
-    if (touchY >= contentTop && row >= 0 && touchY - contentTop - row * rowStep < rowHeight && row < visibleRows &&
-        heldIndex < static_cast<int>(entries.size())) {
-      selectedIndex = heldIndex;
-      mappedInput.suppressNextTouchTap();
-      showDeleteConfirmation(false);
-      return;
-    }
-  }
-
   const int totalItems = static_cast<int>(entries.size());
-  const int pageItems = UITheme::getNumberOfItemsPerPage(renderer, true, false, true, false);
+  const int pageItems = visibleRows;
 
   buttonNavigator.onNextRelease([this, totalItems] {
     selectedIndex = ButtonNavigator::nextIndex(selectedIndex, totalItems);
@@ -282,34 +269,33 @@ void LookedUpWordsActivity::render(RenderLock&&) {
   renderer.clearScreen();
   if (controller.render()) return;
 
-  const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
   const auto& metrics = UITheme::getInstance().getMetrics();
 
-  const Rect header{0, metrics.topPadding, pageWidth, TouchHeaderBackButton::height(metrics, mappedInput)};
+  const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
   if (mappedInput.hasTouchHardware()) {
     TouchHeaderBackButton::draw(renderer, uiTarget, header, tr(STR_LOOKUP_HISTORY), true);
   } else {
     GUI.drawHeader(renderer, header, tr(STR_LOOKUP_HISTORY));
   }
 
-  const int contentTop =
-      metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + metrics.verticalSpacing;
+  const int contentTop = TouchHeaderBackButton::contentTop(renderer, mappedInput) + metrics.verticalSpacing;
 
   if (entries.empty()) {
-    const int midY = contentTop + (pageHeight - contentTop - metrics.buttonHintsHeight) / 2;
+    const int midY = contentTop + (pageHeight - contentTop - UITheme::getButtonHintsReserve(renderer)) / 2;
     renderer.drawCenteredText(UI_10_FONT_ID, midY, tr(STR_LOOKUP_HISTORY_EMPTY));
-    const auto buttonLabels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+    const auto buttonLabels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), "", "", "");
     GUI.drawButtonHints(renderer, buttonLabels.btn1, buttonLabels.btn2, buttonLabels.btn3, buttonLabels.btn4);
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     return;
   }
 
   uiReady = false;
-  app.render();
+  renderUiApp(app, uiTarget);
   uiReady = true;
 
-  const auto buttonLabels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
+  const auto buttonLabels =
+      mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, buttonLabels.btn1, buttonLabels.btn2, buttonLabels.btn3, buttonLabels.btn4);
 
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);

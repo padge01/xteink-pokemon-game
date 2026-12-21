@@ -9,7 +9,6 @@
 #include <string>
 
 #include "Dictionary.h"
-#include "DictionaryLookupPolicy.h"
 #include "LookupHistory.h"
 #include "WordSelectNavigator.h"
 
@@ -27,8 +26,16 @@ class DictionaryLookupController {
   friend class DictionaryLookupWorker;
 
  public:
-  using LookupState = DictionaryLookupPolicy::LookupState;
-  using LookupEvent = DictionaryLookupPolicy::LookupEvent;
+  enum class LookupState { Idle, LookingUp, AltFormPrompt, NotFound, ReadError };
+  enum class LookupEvent {
+    None,
+    FoundDefinition,
+    CreateClipping,
+    NotFoundDismissedBack,
+    NotFoundDismissedDone,
+    SwitchDictionary,
+    Cancelled
+  };
 
   // How the word was ultimately resolved when FoundDefinition fires.
   enum class FoundStatus { Direct, Stem, AltForm, Suggestion };
@@ -53,13 +60,13 @@ class DictionaryLookupController {
   // Borrow it here so constructing a low-memory dictionary activity does not
   // duplicate the path through a throwing std::string allocation.
   DictionaryLookupController(GfxRenderer& renderer, MappedInputManager& mappedInput, Activity& owner,
-                             const std::string& cachePath);
+                             const std::string& cachePath, bool allowCreateClipping = false);
   ~DictionaryLookupController();
 
   // Start a lookup. Transitions Idle → LookingUp and notifies the shared
   // background worker.
   // If recordHistory is true (default), adds the word to lookup history on success.
-  void startLookup(const std::string& word, bool recordHistory = true);
+  void startLookup(const std::string& word, bool recordHistory = true, bool allowFallback = true);
 
   // Like startLookup but marks the result as Suggestion (word came from fuzzy suggestions list).
   void startLookupAsSuggestion(const std::string& word);
@@ -88,6 +95,8 @@ class DictionaryLookupController {
   // Lets a definition view avoid redrawing stale content while a replacement
   // dictionary lookup is resolving in the background.
   bool isLookingUp() const { return state == LookupState::LookingUp; }
+  // Treat an external Home-key press like Back without starting another lookup.
+  void requestBack();
 
   // Definition modals render lookup progress inside their existing frame so a
   // chained lookup does not dirty reader pixels outside the modal.
@@ -106,7 +115,7 @@ class DictionaryLookupController {
   void showNoWordPopup();
 
   // Clean the word and start lookup; shows no-word popup if cleaning yields empty.
-  void lookupOrPopup(const std::string& rawWord);
+  void lookupOrPopup(const std::string& rawWord, size_t highlightedWordCount = 1);
 
   // Handle multi-select input from the navigator. Returns true if input was consumed
   // (caller should return from loop). Cleans the phrase and starts lookup or shows popup.
@@ -121,12 +130,15 @@ class DictionaryLookupController {
   const DictLocation& getFoundLocation() const { return foundLocation; }
   FoundStatus getFoundStatus() const { return foundStatus; }
   bool getRecordHistory() const { return recordHistory_; }
+  bool canCreateClipping() const { return allowCreateClipping_; }
 
  private:
 #if CROSSINK_APP_CAP_TOUCH
-  using AltFormUiApp = freeink::ui::FreeInkApp<2, 1>;
+  using AltFormUiApp = freeink::ui::FreeInkApp<3, 1>;
   static constexpr freeink::ui::ActionId ACTION_ALT_FORM_NO = 1;
   static constexpr freeink::ui::ActionId ACTION_ALT_FORM_YES = 2;
+  static constexpr freeink::ui::ActionId ACTION_CREATE_CLIPPING = 3;
+  static constexpr freeink::ui::ActionId ACTION_SWITCH_DICTIONARY = 4;
 
   static void altFormPromptScreen(AltFormUiApp::ScreenType& screen, void* user);
   void buildAltFormPromptScreen(AltFormUiApp::ScreenType& screen);
@@ -147,15 +159,19 @@ class DictionaryLookupController {
   FoundStatus foundStatus = FoundStatus::Direct;
   bool nextIsSuggestion = false;
   bool lookupMatchedStem = false;
+  bool allowFallback_ = true;
   bool recordHistory_ = true;
   bool lookupToastEnabled_ = true;
   bool fullScreenChildWasShown_ = false;
+  bool allowCreateClipping_ = false;
+  bool shouldOfferAltForms_ = true;
   std::string preparedQuickIndexPath;
 
   std::string lookupWord;
   std::string foundWord;
   DictLocation foundLocation;
-  std::string altFormWord;
+  bool searchingAltForms_ = false;
+  bool hasAltForms_ = false;
 
   // CLEANUP: on Auto-only commit, delete only this line (threshold/cache/method below drive Auto mode — keep)
   static constexpr uint32_t AUTO_POPUP_CSPT_ENTRY_THRESHOLD = 50000;

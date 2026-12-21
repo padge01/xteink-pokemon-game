@@ -1,0 +1,3 @@
+add_executable(PokemonKantoMapTest PokemonKantoMapTest.cpp)
+target_link_libraries(PokemonKantoMapTest PRIVATE pokemon_rules crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(PokemonKantoMapTest)

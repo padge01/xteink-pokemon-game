@@ -4,14 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
+
+# A newer commit supersedes older PR validation; keep main pushes independent.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   clang-format:
@@ -45,89 +45,67 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: actions/setup-python@v6
+      - uses: $/.github/actions/setup-platformio
         with:
-          python-version: "3.14"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "latest"
-          enable-cache: true
-
-      - name: Cache PlatformIO packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: ${{ runner.os }}-platformio-${{ hashFiles('platformio.ini', 'platformio.local.example.ini') }}
-          restore-keys: |
-            ${{ runner.os }}-platformio-
-
-      - name: Install PlatformIO Core
-        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          cache-scope: cppcheck
 
       - name: Run cppcheck
-        run: pio check -e pokemon-x3 --fail-on-defect low --fail-on-defect medium --fail-on-defect high
+        # Use the same pinned analyzer locally and in CI. Newer ESP32 bundles
+        # may select a version that needs libpcre3 on Ubuntu.
+        run: python scripts/run_cppcheck.py -e default --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 
   build:
+    # Firmware artifacts are validated on pull requests; release builds stay
+    # in the dedicated release workflow.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [default, x4-pro, eego_a4, eego_a4-debug]
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
 
-      - uses: actions/setup-python@v6
+      - uses: $/.github/actions/setup-platformio
         with:
-          python-version: "3.14"
+          cache-scope: ${{ matrix.environment }}
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          version: "latest"
-          enable-cache: true
+      - name: Verify EEGO A4 build and release contracts
+        if: matrix.environment == 'eego_a4'
+        run: |
+          python3 scripts/test_eego_a4_release.py
+          python3 scripts/test_build_identity.py
 
-      - name: Cache PlatformIO packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.platformio
-          key: ${{ runner.os }}-platformio-pokemon-x3-${{ hashFiles('platformio.ini', 'platformio.local.example.ini') }}
-          restore-keys: |
-            ${{ runner.os }}-platformio-pokemon-x3-
-            ${{ runner.os }}-platformio-
+      - name: Verify firmware recovery and release provenance
+        if: matrix.environment == 'default'
+        run: |
+          python3 test/scripts/test_pending_firmware_boot.py
+          python3 test/scripts/test_firmware_recovery_picker.py
+          python3 test/scripts/test_crash_task_context.py
+          python3 test/scripts/test_verify_release_firmware.py
+          python3 test/scripts/test_run_firmware_bench.py
+          cmake -S test/firmware_flash_integrity -B "$RUNNER_TEMP/firmware-integrity"
+          cmake --build "$RUNNER_TEMP/firmware-integrity" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/firmware-integrity" --output-on-failure
 
-      - name: Install PlatformIO Core
-        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+      - name: Verify the web plugin host contract
+        if: matrix.environment == 'default'
+        run: node test/plugin_host/PluginHostTest.mjs
 
-      - name: Build Pokémon X3 firmware
+      - name: Build ${{ matrix.environment }} firmware
         run: |
           set -euo pipefail
-          pio run -e pokemon-x3 | tee pio-pokemon-x3.log
+          pio run -j1 -e ${{ matrix.environment }} | tee pio-${{ matrix.environment }}.log
 
       - name: Extract firmware stats
         run: |
           set -euo pipefail
           {
-            echo "## Pokémon X3 firmware build stats"
-            grep -E "RAM:\\s|Flash:\\s" pio-pokemon-x3.log | while read -r line; do echo "- ${line}"; done
+            echo "## ${{ matrix.environment }} firmware build stats"
+            grep -E "RAM:\s|Flash:\s" pio-${{ matrix.environment }}.log | while read -r line; do echo "- ${line}"; done
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload firmware artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: firmware-pokemon-x3
-          path: |
-            .pio/build/pokemon-x3/firmware-x3-x4.bin
-          if-no-files-found: error
-
-  site:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: Test release downloads
-        run: node --test site/test/*.test.mjs
 
   # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
   # PR requirements.
@@ -137,7 +115,6 @@ jobs:
       - build
       - clang-format
       - cppcheck
-      - site
     if: always()
     runs-on: ubuntu-latest
     steps:

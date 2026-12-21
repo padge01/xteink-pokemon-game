@@ -4,15 +4,16 @@ set -e
 
 cd "$(dirname "$0")"
 
-EMOJI_FONT="../builtinFonts/source/NotoEmoji/NotoEmoji-Regular.ttf"
+case "${1:-}" in
+  ""|--ui-only) ;;
+  *) echo "Usage: $0 [--ui-only]" >&2; exit 2 ;;
+esac
+
 SYMBOLS_FONT="../builtinFonts/source/NotoSymbols/NotoSansSymbols-Regular.ttf"
 PHM_FONT="../builtinFonts/source/NotoSansCJKsc/NotoSansCJKsc-Regular.otf"
 
 # Additional Unicode intervals to include beyond the default Latin/Cyrillic/math set.
 # 0x2669-0x266F: Music notes and accidentals (♩♪♫♬♭♮♯)
-# Emoticons subset, excluding lower-value faces to keep firmware size down.
-# 0x1F44B-0x1F44F: Hand gesture emojis (👋👌👍👎👏)
-# 0x2764: Heart symbol (❤️)
 # 0x03BB: Greek lambda (λ)
 # 0x0410-0x0414, 0x0418, 0x041B, 0x041D-0x0423, 0x0425, 0x0427,
 # 0x042B-0x042C, 0x042E-0x0432, 0x0434-0x0435, 0x0437, 0x043A,
@@ -40,29 +41,16 @@ COMMON_FALLBACK_INTERVALS=(
   --additional-intervals 0x2113,0x2113
 )
 
-EMOJI_ONLY_INTERVALS=(
+MUSIC_SYMBOL_INTERVALS=(
   --additional-intervals 0x2669,0x266F
-  --additional-intervals 0x1F600,0x1F607
-  --additional-intervals 0x1F609,0x1F614
-  --additional-intervals 0x1F618,0x1F618
-  --additional-intervals 0x1F61A,0x1F61A
-  --additional-intervals 0x1F61C,0x1F61D
-  --additional-intervals 0x1F620,0x1F622
-  --additional-intervals 0x1F624,0x1F625
-  --additional-intervals 0x1F629,0x1F629
-  --additional-intervals 0x1F62C,0x1F62E
-  --additional-intervals 0x1F631,0x1F635
-  --additional-intervals 0x1F641,0x1F642
-  --additional-intervals 0x1F644,0x1F644
-  --additional-intervals 0x1F44B,0x1F44F
-  --additional-intervals 0x2764,0x2764
 )
 
-BASE_FALLBACK_INTERVALS=(
+READING_FALLBACK_INTERVALS=(
   "${COMMON_FALLBACK_INTERVALS[@]}"
-  "${EMOJI_ONLY_INTERVALS[@]}"
+  "${MUSIC_SYMBOL_INTERVALS[@]}"
 )
 
+# CJK for PHM
 PHM_INTERVALS=(
   --additional-intervals 0x4F1A,0x4F1A
   --additional-intervals 0x53BB,0x53BB
@@ -104,27 +92,11 @@ CHAREINK_FALLBACK_RANGES=(
   0x2113,0x2113
 )
 
-EMOJI_FALLBACK_RANGES=(
-  0x1F600,0x1F607
-  0x1F609,0x1F614
-  0x1F618,0x1F618
-  0x1F61A,0x1F61A
-  0x1F61C,0x1F61D
-  0x1F620,0x1F622
-  0x1F624,0x1F625
-  0x1F629,0x1F629
-  0x1F62C,0x1F62E
-  0x1F631,0x1F635
-  0x1F641,0x1F642
-  0x1F644,0x1F644
-  0x1F44B,0x1F44F
-  0x2764,0x2764
-)
-
 SYMBOL_FALLBACK_RANGES=(
   0x2669,0x266F
 )
 
+# CJK for PHM
 PHM_FALLBACK_RANGES=(
   0x4F1A,0x4F1A
   0x53BB,0x53BB
@@ -144,9 +116,9 @@ PHM_FALLBACK_RANGES=(
   0x91CA,0x91CA
 )
 
-READING_FONT_SIZES=(8 9 10 12 14 16 18 20)
+READING_FONT_SIZES=(10 12 14 16)
 READING_FONT_STYLES=("Regular" "Bold" "Italic" "BoldItalic")
-READING_FONT_RENDER_ARGS=(--2bit --compress --pnum --darken-aa)
+READING_FONT_RENDER_ARGS=(--2bit --compress --pnum --darken-aa --zopfli --force-autohint)
 
 font_include_args() {
   local face_index="$1"
@@ -160,9 +132,7 @@ generate_family() {
   local family_name="$1"
   local source_dir="$2"
   local source_prefix="$3"
-  local output_dir="$4"
-  local include_fallbacks="$5"
-  local use_chareink_common_fallback="$6"
+  local use_chareink_common_fallback="$4"
 
   for size in ${READING_FONT_SIZES[@]}; do
     for style in ${READING_FONT_STYLES[@]}; do
@@ -170,27 +140,22 @@ generate_family() {
       style_lower="$(echo $style | tr '[:upper:]' '[:lower:]')"
       local font_name="${family_name}_${size}_${style_lower}"
       local font_path="../builtinFonts/source/${source_dir}/${source_prefix}-${style}.ttf"
-      local output_path="${output_dir}/${font_name}.h"
+      local output_path="../builtinFonts/${font_name}.h"
       local font_stack=("$font_path")
-      local interval_args=()
+      local interval_args=("${READING_FALLBACK_INTERVALS[@]}")
       local include_args=()
 
-      if [[ "$include_fallbacks" == "yes" ]]; then
-        interval_args+=("${BASE_FALLBACK_INTERVALS[@]}")
-        if [[ "$use_chareink_common_fallback" == "yes" ]]; then
-          font_stack+=("../builtinFonts/source/ChareInk7/ChareInk7-${style}.ttf")
-          include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${CHAREINK_FALLBACK_RANGES[@]}"))
-        fi
-        font_stack+=("$EMOJI_FONT")
-        include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${EMOJI_FALLBACK_RANGES[@]}"))
-        font_stack+=("$SYMBOLS_FONT")
-        include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${SYMBOL_FALLBACK_RANGES[@]}"))
+      if [[ "$use_chareink_common_fallback" == "yes" ]]; then
+        font_stack+=("../builtinFonts/source/ChareInk7/ChareInk7-${style}.ttf")
+        include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${CHAREINK_FALLBACK_RANGES[@]}"))
+      fi
+      font_stack+=("$SYMBOLS_FONT")
+      include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${SYMBOL_FALLBACK_RANGES[@]}"))
 
-        if [[ "$style" == "Regular" ]]; then
-          interval_args+=("${PHM_INTERVALS[@]}")
-          font_stack+=("$PHM_FONT")
-          include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${PHM_FALLBACK_RANGES[@]}"))
-        fi
+      if [[ "$style" == "Regular" ]]; then
+        interval_args+=("${PHM_INTERVALS[@]}")
+        font_stack+=("$PHM_FONT")
+        include_args+=($(font_include_args $(( ${#font_stack[@]} - 1 )) "${PHM_FALLBACK_RANGES[@]}"))
       fi
 
       python fontconvert.py $font_name $size "${font_stack[@]}" "${interval_args[@]}" "${include_args[@]}" "${READING_FONT_RENDER_ARGS[@]}" > $output_path
@@ -199,31 +164,33 @@ generate_family() {
   done
 }
 
-generate_reading_variant() {
-  local output_dir="$1"
-  local include_fallbacks="$2"
-  local label="$3"
-
-  mkdir -p "$output_dir"
-  echo "Generating ${label} font variants..."
-  generate_family lexenddeca LexendDeca LexendDeca "$output_dir" "$include_fallbacks" yes
-  generate_family bitter Bitter Bitter "$output_dir" "$include_fallbacks" yes
-  generate_family charein ChareInk7 ChareInk7 "$output_dir" "$include_fallbacks" no
+generate_reading_fonts() {
+  echo "Generating built-in reading fonts..."
+  generate_family lexenddeca LexendDeca LexendDeca yes
+  generate_family bitter Bitter Bitter yes
   echo ""
-  echo "${label} variants complete."
+  echo "Built-in reading fonts complete."
   echo ""
 }
 
-# Reading font variants:
-#   builtinFonts/             default: emoji/symbol fallback + PHM CJK fallback
-#   builtinFonts/noemoji/     OMIT_EMOJI_FONTS: primary fonts only, no emoji and no PHM CJK
-generate_reading_variant ../builtinFonts yes "default"
-generate_reading_variant ../builtinFonts/noemoji no "no-emoji"
+if [[ "${1:-}" != "--ui-only" ]]; then
+  # Built-in reader fonts retain the PHM fallback ranges, but exclude emoticons.
+  generate_reading_fonts
+
+  # Shared fixed-size UI symbols
+  bash ./generate-ui-symbols.sh
+fi
 
 # UI Font - Inter
 
 UI_FONT_SIZES=(10 12)
 UI_FONT_STYLES=("Regular" "Bold")
+# Azerbaijani schwa lies outside the default Latin ranges. Only the UI stack
+# needs this extra coverage; leave the built-in reading fonts unchanged.
+AZERBAIJANI_INTERVALS=(
+  --additional-intervals 0x018F,0x018F
+  --additional-intervals 0x0259,0x0259
+)
 
 # Arabic glyphs for UI text (menus, file browser titles). The built-in fonts
 # must cover the *output* of MiniBidi's do_shape() — contextual presentation
@@ -231,15 +198,20 @@ UI_FONT_STYLES=("Regular" "Bold")
 # Curated for firmware-size budget: core Arabic (Presentation Forms-B,
 # incl. the Lam-Alef ligature forms) plus the Farsi/Urdu extra letters'
 # Presentation Forms-A blocks, the few characters shaping leaves at their
-# base codepoint, Arabic punctuation, and both digit sets. No harakat and
-# no Sindhi/Pashto/Kurdish forms — book text gets those from SD-card fonts.
+# base codepoint, Arabic punctuation, both digit sets, and marks used by the
+# shipped Persian UI. Additional harakat and Sindhi/Pashto/Kurdish forms
+# remain in the SD-card reading fonts.
 ARABIC_INTERVALS=(
   --additional-intervals 0x060C,0x060C  # Arabic comma
   --additional-intervals 0x061B,0x061B  # Arabic semicolon
   --additional-intervals 0x061F,0x061F  # Arabic question mark
   --additional-intervals 0x0621,0x0621  # hamza (non-joining, never shaped)
   --additional-intervals 0x0640,0x0640  # tatweel
+  --additional-intervals 0x064B,0x064B  # fathatan
+  --additional-intervals 0x0650,0x0650  # kasra
+  --additional-intervals 0x0654,0x0654  # combining hamza above (Persian)
   --additional-intervals 0x0660,0x0669  # Arabic-Indic digits
+  --additional-intervals 0x066A,0x066A  # Arabic percent sign
   --additional-intervals 0x06BA,0x06BA  # noon ghunna base (initial/medial keep base cp)
   --additional-intervals 0x06D4,0x06D4  # Urdu full stop
   --additional-intervals 0x06F0,0x06F9  # extended Arabic-Indic digits (Farsi/Urdu)
@@ -253,26 +225,37 @@ ARABIC_INTERVALS=(
   --additional-intervals 0xFE80,0xFEFC  # Presentation Forms-B: core Arabic + Lam-Alef
 )
 
-for size in ${UI_FONT_SIZES[@]}; do
-  for style in ${UI_FONT_STYLES[@]}; do
-    font_name="inter_${size}_$(echo $style | tr '[:upper:]' '[:lower:]')"
-    font_path="../builtinFonts/source/Inter/Inter-${style}.ttf"
-    hebrew_path="../builtinFonts/source/IBMPlexSansHebrew/IBMPlexSansHebrew-${style}.ttf"
-    arabic_path="../builtinFonts/source/NotoSansArabic/NotoSansArabic-${style}.ttf"
-    output_path="../builtinFonts/${font_name}.h"
-    python fontconvert.py $font_name $size $font_path $hebrew_path $arabic_path \
-      --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" > $output_path
-    echo "Generated $output_path"
+generate_inter_ui() {
+  local size="$1" style="$2" weight font_name
+  local rendering=(--force-autohint --mono-cutoff 6)
+  # Small faces need more weight to stay crisp on e-ink.
+  case "$style:$size" in
+    Bold:*) weight=800 ;;
+    Regular:8|Regular:10) weight=650 ;;
+    Regular:*) weight=500 ;;
+  esac
+  case "$size" in
+    8|10) rendering+=(--mono-primary) ;;
+  esac
+  if [[ "$style:$size" == "Regular:8" ]]; then
+    rendering+=(--inter-small-eight)
+  fi
+  font_name="inter_${size}_$(echo "$style" | tr '[:upper:]' '[:lower:]')"
+  python fontconvert.py "$font_name" "$size" \
+    "../builtinFonts/source/Inter/Inter-UI-${weight}.ttf" \
+    "../builtinFonts/source/IBMPlexSansHebrew/IBMPlexSansHebrew-${style}.ttf" \
+    "../builtinFonts/source/NotoSansArabic/NotoSansArabic-${style}.ttf" \
+    --additional-intervals 0x05D0,0x05EA "${AZERBAIJANI_INTERVALS[@]}" "${ARABIC_INTERVALS[@]}" \
+    "${rendering[@]}" > "../builtinFonts/${font_name}.h"
+  echo "Generated ../builtinFonts/${font_name}.h"
+}
+
+for size in "${UI_FONT_SIZES[@]}"; do
+  for style in "${UI_FONT_STYLES[@]}"; do
+    generate_inter_ui "$size" "$style"
   done
 done
-
-# Small UI Font - Inter
-
-python fontconvert.py inter_8_regular 8 \
-  ../builtinFonts/source/Inter/Inter-Regular.ttf \
-  ../builtinFonts/source/IBMPlexSansHebrew/IBMPlexSansHebrew-Regular.ttf \
-  ../builtinFonts/source/NotoSansArabic/NotoSansArabic-Regular.ttf \
-  --additional-intervals 0x05D0,0x05EA "${ARABIC_INTERVALS[@]}" > ../builtinFonts/inter_8_regular.h
+generate_inter_ui 8 Regular
 
 echo ""
 echo "Running compression verification..."

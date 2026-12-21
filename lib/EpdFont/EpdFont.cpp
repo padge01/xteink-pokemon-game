@@ -3,6 +3,20 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <atomic>
+
+namespace {
+// Background font preparation can also perform lookups. Those failures may
+// conservatively disable culling for a foreground run, but cannot race it.
+std::atomic<uint32_t> glyphLookupFailures{0};
+
+const EpdGlyph* recordGlyphLookup(const EpdGlyph* glyph) {
+  if (!glyph) glyphLookupFailures.fetch_add(1, std::memory_order_relaxed);
+  return glyph;
+}
+}  // namespace
+
+uint32_t EpdFont::glyphLookupFailureCount() { return glyphLookupFailures.load(std::memory_order_relaxed); }
 
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
                             int* maxY) const {
@@ -23,13 +37,16 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   uint32_t cp;
   uint32_t prevCp = 0;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
+    if (utf8IsVariationSelector(cp)) continue;
+
     const bool isCombining = utf8IsCombiningMark(cp);
 
     if (!isCombining) {
       cp = applyLigatures(cp, string);
     }
 
-    const EpdGlyph* glyph = getGlyph(cp);
+    EpdGlyph decoded;
+    const EpdGlyph* glyph = getGlyph(decoded, cp);
     if (!glyph) {
       // Keep cursor movement stable when a base glyph is missing, but don't attach subsequent
       // combining marks to stale base metrics.
@@ -81,6 +98,18 @@ void EpdFont::getTextDimensions(const char* string, int* w, int* h) const {
   *h = maxY - minY;
 }
 
+// Split form: the search touches only the codepoint array. See EpdFontData::kernLeftCodepoints.
+static uint8_t lookupKernClassSplit(const uint16_t* codepoints, const uint8_t* classIds, const uint16_t count,
+                                    const uint32_t cp) {
+  if (!codepoints || !classIds || count == 0 || cp > 0xFFFF) {
+    return 0;
+  }
+  const auto target = static_cast<uint16_t>(cp);
+  const uint16_t* end = codepoints + count;
+  const auto it = std::lower_bound(codepoints, end, target);
+  return (it != end && *it == target) ? classIds[it - codepoints] : 0;
+}
+
 static uint8_t lookupKernClass(const EpdKernClassEntry* entries, const uint16_t count, const uint32_t cp) {
   if (!entries || count == 0 || cp > 0xFFFF) {
     return 0;
@@ -105,20 +134,68 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
   if (utf8IsCjkBreakable(leftCp) || utf8IsCjkBreakable(rightCp)) {
     return 0;
   }
-  if (!data->kernMatrix) {
+#if CROSSINK_SCALABLE_FONTS
+  if (data->kerningHandler) return data->kerningHandler(data->glyphMissCtx, leftCp, rightCp);
+#endif
+  if (!data->kernMatrix && !data->kernRowOffsets) {
     return 0;
   }
-  const uint8_t lc = lookupKernClass(data->kernLeftClasses, data->kernLeftEntryCount, leftCp);
+  if (!data->kernLeftClasses && !data->kernLeftCodepoints) {
+    return 0;
+  }
+  // Built-in fonts carry the split arrays, SD-card fonts the packed ones; never both.
+  const bool split = data->kernLeftCodepoints != nullptr;
+  const uint8_t lc =
+      split ? lookupKernClassSplit(data->kernLeftCodepoints, data->kernLeftClassIds, data->kernLeftEntryCount, leftCp)
+            : lookupKernClass(data->kernLeftClasses, data->kernLeftEntryCount, leftCp);
   if (lc == 0) return 0;
-  const uint8_t rc = lookupKernClass(data->kernRightClasses, data->kernRightEntryCount, rightCp);
+  const uint8_t rc = split ? lookupKernClassSplit(data->kernRightCodepoints, data->kernRightClassIds,
+                                                  data->kernRightEntryCount, rightCp)
+                           : lookupKernClass(data->kernRightClasses, data->kernRightEntryCount, rightCp);
   if (rc == 0) return 0;
+
+  // Built-in fonts use a sparse matrix. Rows are short and ordered by column,
+  // so a forward scan avoids the flash and branch cost of a binary search.
+  if (data->kernRowOffsets) {
+    if (!data->kernSparseCols || !data->kernSparseValues || lc > data->kernLeftClassCount ||
+        rc > data->kernRightClassCount) {
+      return 0;
+    }
+    const uint16_t begin = data->kernRowOffsets[lc - 1];
+    const uint16_t end = data->kernRowOffsets[lc];
+    const auto target = static_cast<uint8_t>(rc - 1);
+    for (uint16_t i = begin; i < end; i++) {
+      if (data->kernSparseCols[i] == target) return data->kernSparseValues[i];
+      if (data->kernSparseCols[i] > target) break;
+    }
+    return 0;
+  }
+
+  // SD-card fonts retain the dense representation mapped from .cpfont files.
   return data->kernMatrix[(lc - 1) * data->kernRightClassCount + (rc - 1)];
 }
 
+// Arabic contextual joining (including Lam-Alef) is resolved earlier by
+// do_shape() in MiniBidi, which emits presentation forms in visual order.
+// Font GSUB ligatures must not run a second pass over that output: a shaped
+// Alef+Lam ("…ال…") is FEDF+FE8E, which the font's Lam-Alef pairs would
+// wrongly re-collapse into FEFB/FEFC — transposing the letters (e.g. کسالت →
+// کسلات). Latin ligatures (ff/fi/fl) key off ASCII and are unaffected.
+static inline bool isArabicPresentationForm(const uint32_t cp) {
+  return (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFF);
+}
+
 uint32_t EpdFont::getLigature(const uint32_t leftCp, const uint32_t rightCp) const {
+#if CROSSINK_SCALABLE_FONTS
+  if (data->ligatureHandler && !isArabicPresentationForm(leftCp) && !isArabicPresentationForm(rightCp))
+    return data->ligatureHandler(data->glyphMissCtx, leftCp, rightCp);
+#endif
   const auto* pairs = data->ligaturePairs;
   const auto count = data->ligaturePairCount;
   if (!pairs || count == 0 || leftCp > 0xFFFF || rightCp > 0xFFFF) {
+    return 0;
+  }
+  if (isArabicPresentationForm(leftCp) || isArabicPresentationForm(rightCp)) {
     return 0;
   }
 
@@ -138,7 +215,11 @@ uint32_t EpdFont::getLigature(const uint32_t leftCp, const uint32_t rightCp) con
 }
 
 uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
-  if (!data->ligaturePairs || data->ligaturePairCount == 0) {
+  if (
+#if CROSSINK_SCALABLE_FONTS
+      !data->ligatureHandler &&
+#endif
+      (!data->ligaturePairs || data->ligaturePairCount == 0)) {
     return cp;
   }
   while (true) {
@@ -155,7 +236,10 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
   return cp;
 }
 
-const EpdGlyph* EpdFont::findGlyph(const uint32_t cp) const {
+const EpdGlyph* EpdFont::findGlyph(EpdGlyph& decoded, const uint32_t cp, uint32_t* index) const {
+#if CROSSINK_SCALABLE_FONTS
+  if (data->dynamicGlyphHandler) return recordGlyphLookup(data->dynamicGlyphHandler(data->glyphMissCtx, cp));
+#endif
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
 
@@ -172,27 +256,28 @@ const EpdGlyph* EpdFont::findGlyph(const uint32_t cp) const {
     if (it != intervals) {
       const auto& interval = *(it - 1);
       if (cp <= interval.last) {
-        return &data->glyph[interval.offset + (cp - interval.first)];
+        const uint32_t i = interval.offset + (cp - interval.first);
+        if (index) *index = i;
+        return &data->glyphAt(i, decoded);
       }
     }
   }
 
-  return nullptr;
+  // SD content sizes deliberately skip page-sized glyph caches. Exact family
+  // lookups must still reach their bounded on-demand loader before fallback.
+  return data->glyphMissHandler ? recordGlyphLookup(data->glyphMissHandler(data->glyphMissCtx, cp)) : nullptr;
 }
 
-const EpdGlyph* EpdFont::getGlyph(const uint32_t cp) const {
-  if (const EpdGlyph* glyph = findGlyph(cp)) {
+const EpdGlyph* EpdFont::getGlyph(EpdGlyph& decoded, const uint32_t cp) const {
+  if (const EpdGlyph* glyph = findGlyph(decoded, cp)) {
     return glyph;
   }
 
-  // Codepoint not in interval table — try on-demand loading (SD card fonts).
-  if (data->glyphMissHandler) {
-    const EpdGlyph* loaded = data->glyphMissHandler(data->glyphMissCtx, cp);
-    if (loaded) return loaded;
-  }
+  // CrossPoint #3891: use the matching quotation mark when the turned comma is absent.
+  if (cp == 0x02BB && hasCodepoint(0x2018)) return getGlyph(decoded, 0x2018);
 
   if (cp != REPLACEMENT_GLYPH) {
-    return getGlyph(REPLACEMENT_GLYPH);
+    return getGlyph(decoded, REPLACEMENT_GLYPH);
   }
   return nullptr;
 }
