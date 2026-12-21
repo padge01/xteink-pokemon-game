@@ -1,3 +1,9 @@
+## [v1.0.1] - 2026-12-21
+
+### Changed
+
+- On Pokémon builds, the Kanto Town Map now lets players browse ahead across all Kanto towns and routes right from Pallet Town (showing `NOT VISITED YET` for unvisited areas), while keeping Fly restricted to unlocked areas and keeping Cerulean Cave hidden until becoming Champion.
+
 ## [v1.0.0] - 2026-12-20
 
 ### Added
