@@ -27,7 +27,7 @@ It started in v0.1 as a simple reading leveler inspired by [Joshua Miller's Cros
 
 Use the **[guided install page](https://padge01.github.io/xteink-pokemon-game/install.html)** for step-by-step tabs, or do it manually:
 
-1. Download `xteink-pokemon-x3-x4-full-v1.0.0.zip` from [Releases](https://github.com/padge01/xteink-pokemon-game/releases) and extract it on a computer. Do not copy the ZIP itself to the SD card.
+1. Download `xteink-pokemon-x3-x4-full-v*.zip` from [Releases](https://github.com/padge01/xteink-pokemon-game/releases) and extract it on a computer. Do not copy the ZIP itself to the SD card.
 2. Back up your SD card (especially `/.crosspoint/`), then merge the extracted `pokemon/` folder onto the SD-card root. **Do not format the card or delete existing folders.**
 3. Flash `firmware-x3-x4.bin`:
    - **Already on CrossInk (X3 or X4):** Copy `firmware-x3-x4.bin` to the SD-card root and run **Settings → System → SD Card Firmware Update**.
