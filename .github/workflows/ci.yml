@@ -46,7 +46,7 @@ jobs:
             if [[ "$f" =~ ^site/ ]]; then
               SITE=true
             fi
-            if [[ ! "$f" =~ ^(site/|docs/|\.github/workflows/pages\.yml$|[^/]+\.md$|LICENSE(-[A-Za-z0-9]+)?$) ]]; then
+            if [[ "$f" =~ ^(src/|lib/|include/|scripts/|freeink-sdk/|test/|web/|assets/|platformio\.ini$|partitions.*\.csv$) ]]; then
               FIRMWARE=true
             fi
           done <<< "$FILES"
@@ -107,20 +107,17 @@ jobs:
           cache-scope: cppcheck
 
       - name: Run cppcheck
-        # Use the same pinned analyzer locally and in CI. Newer ESP32 bundles
-        # may select a version that needs libpcre3 on Ubuntu.
         run: python scripts/run_cppcheck.py -e default --fail-on-defect low --fail-on-defect medium --fail-on-defect high
 
   build:
-    # Firmware artifacts are validated on pull requests; release builds stay
-    # in the dedicated release workflow.
+    # Build only the targets shipped by this repo (stock default + pokemon-x3 universal X3/X4).
     needs: [changes]
     if: github.event_name == 'pull_request' && needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        environment: [default, x4-pro, eego_a4, eego_a4-debug]
+        environment: [default, pokemon-x3]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -129,12 +126,6 @@ jobs:
       - uses: $/.github/actions/setup-platformio
         with:
           cache-scope: ${{ matrix.environment }}
-
-      - name: Verify EEGO A4 build and release contracts
-        if: matrix.environment == 'eego_a4'
-        run: |
-          python3 scripts/test_eego_a4_release.py
-          python3 scripts/test_build_identity.py
 
       - name: Verify firmware recovery and release provenance
         if: matrix.environment == 'default'
@@ -155,7 +146,7 @@ jobs:
       - name: Build ${{ matrix.environment }} firmware
         run: |
           set -euo pipefail
-          pio run -j1 -e ${{ matrix.environment }} | tee pio-${{ matrix.environment }}.log
+          pio run -j2 -e ${{ matrix.environment }} | tee pio-${{ matrix.environment }}.log
 
       - name: Extract firmware stats
         run: |
@@ -165,8 +156,6 @@ jobs:
             grep -E "RAM:\s|Flash:\s" pio-${{ matrix.environment }}.log | while read -r line; do echo "- ${line}"; done
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # This job is used as the PR required actions check, allows for changes to other steps in the future without breaking
-  # PR requirements.
   test-status:
     name: Test Status
     needs:
